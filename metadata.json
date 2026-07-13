@@ -1,0 +1,6 @@
+{
+  "name": "Fast Send",
+  "description": "تطبيق تواصل سريع يتيح المحادثات النصية والصوتية ومشاركة الصور والملفات وتحديث حالة المتصلين مع قاعدة بيانات Supabase",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
