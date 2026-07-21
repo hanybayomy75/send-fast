@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Message, Profile, Group } from '../types';
 import { supabase } from '../lib/supabase';
+import { motion, AnimatePresence } from 'motion/react';
 import { 
   Send, 
   Paperclip, 
@@ -13,12 +14,24 @@ import {
   ChevronLeft, 
   Smile, 
   CornerDownRight, 
+  Check,
   CheckCheck,
   User,
   X,
   Trash2,
   Users,
-  UserPlus
+  UserPlus,
+  MapPin,
+  Navigation,
+  Contact,
+  Phone,
+  Copy,
+  Scissors,
+  ZoomIn,
+  ZoomOut,
+  Plus,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import AudioRecorder from './AudioRecorder';
 
@@ -34,7 +47,33 @@ interface ChatRoomProps {
   onAddMembersToGroup?: (groupId: string, members: string[]) => void;
   onBack?: () => void;
   usersList?: Profile[];
+  onInitiateCall?: () => void;
+  themeMode?: 'light' | 'dark';
+  themeColor?: string;
+  chatWallpaper?: string;
+  groupsList?: Group[];
+  onStartLiveLocation?: (watchId: string, receiverId: string) => void;
+  onStopLiveLocation?: (watchId: string, receiverId: string, lat: string, lng: string, msgId?: string) => void;
 }
+
+const EMOJI_CATEGORIES = [
+  {
+    name: 'وجوه وحركات',
+    emojis: ['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜', '🤪', '🤨', '🧐', '🤓', '😎', '🥸', '🤩', '🥳', '😏', '😒', '😞', '😔', '😟', '😕', '🙁', '☹️', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡', '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔', '🫣', '🤭', '🫢', '🫡', '🤫', '🫠']
+  },
+  {
+    name: 'أيدي وتفاعل',
+    emojis: ['👍', '👎', '👊', '✊', '🤛', '🤜', '🤞', '✌️', '🤟', '🤘', '👌', '🤌', '🤏', '👈', '👉', '👆', '👇', '☝️', '✋', '🤚', '🖐️', '🖖', '👋', '🤙', '💪', '🦾', '🙏', '🫵', '👏', '🙌', '👐', '🤝']
+  },
+  {
+    name: 'قلوب ورموز',
+    emojis: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '💖', '🌟', '✨', '🔥', '💥', '🎉', '🎊', '🎈', '🎁', '🎂', '👑', '🕶️', '💻', '📱', '📺', '⏰', '🔋', '💯', '✔️', '❌', '⚠️', '🚨']
+  },
+  {
+    name: 'طعام وحيوانات',
+    emojis: ['☕', '🍕', '🍔', '🍟', '🍓', '🍒', '🥑', '🥦', '🍺', '🍻', '🥂', '🐱', '🐶', '🦊', '🦁', '🐯', '🐼', '🐨', '🐰', '🐻', '🐒', '🐔', '🐧', '🦆', '🦅', '🦉', '🐝', '🐛', '🦋', '🚗', '🛵', '🚲', '✈️', '🚀']
+  }
+];
 
 export default function ChatRoom({
   currentUser,
@@ -48,15 +87,666 @@ export default function ChatRoom({
   onAddMembersToGroup,
   onBack,
   usersList = [],
+  onInitiateCall,
+  themeMode = 'dark',
+  themeColor = 'teal',
+  chatWallpaper = '',
+  groupsList = [],
+  onStartLiveLocation,
+  onStopLiveLocation,
 }: ChatRoomProps) {
   const [inputText, setInputText] = useState('');
+  
+  const isUserOnline = (user: Profile | null) => {
+    if (!user) return false;
+    if (user.status === 'offline') return false;
+    if (!user.last_seen) return false;
+    const lastSeenDate = new Date(user.last_seen);
+    const diffInSeconds = (new Date().getTime() - lastSeenDate.getTime()) / 1000;
+    return diffInSeconds < 25; // Mark offline if no heartbeat for 25 seconds
+  };
   const [showVoiceRecorder, setShowVoiceRecorder] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [modalZoom, setModalZoom] = useState<number>(1);
   
   // Group creation modal states
   const [showAddGroupModal, setShowAddGroupModal] = useState(false);
   const [groupInputName, setGroupInputName] = useState('');
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+
+  // Contact sharing states
+  const [showContactModal, setShowContactModal] = useState(false);
+  const [contactName, setContactName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [selectedContactUser, setSelectedContactUser] = useState('');
+
+  // Location and Attachment states
+  const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
+  const [liveLocationSharingActive, setLiveLocationSharingActive] = useState(false);
+  const activeWatchesRef = useRef<Record<string, number>>({});
+  
+  // Real-time status states (typing / voice recording)
+  const [activeStatuses, setActiveStatuses] = useState<Record<string, 'typing' | 'recording' | 'idle'>>({});
+  const [isRecordingState, setIsRecordingState] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+
+  // Dynamic toast states for premium in-app notifications
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error' | 'warning'>('success');
+
+  const showToast = (message: string, type: 'success' | 'error' | 'warning' = 'success') => {
+    setToastMessage(message);
+    setToastType(type);
+  };
+
+  // Text-to-Speech (TTS) states
+  const [currentlyReadingMessageId, setCurrentlyReadingMessageId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (utteranceRef.current) {
+        utteranceRef.current.onstart = null;
+        utteranceRef.current.onend = null;
+        utteranceRef.current.onerror = null;
+        utteranceRef.current = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  const getMaleVoice = (lang: string) => {
+    if (!('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices();
+    const langCode = lang.split('-')[0].toLowerCase();
+    
+    // Filter voices matching the language code (e.g. 'ar' or 'en')
+    const langVoices = voices.filter(v => v.lang.toLowerCase().startsWith(langCode));
+    if (langVoices.length === 0) return null;
+
+    // Search for known male voices/keywords in name
+    const maleKeywords = [
+      'male', 'maged', 'david', 'daniel', 'guy', 'tarif', 'google us english male', 
+      'microsoft david', 'hamdan', 'shakir', 'naeem', 'nizar', 'zayd', 'khalid'
+    ];
+
+    const maleVoice = langVoices.find(v => 
+      maleKeywords.some(keyword => v.name.toLowerCase().includes(keyword))
+    );
+
+    return maleVoice || langVoices[0];
+  };
+
+  const playOnlineTTS = (text: string, lang: string, msgId: string) => {
+    try {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+
+      // Extract 2-letter language code (e.g. 'ar' or 'en') for the Google API
+      const langCode = lang.split('-')[0].toLowerCase();
+
+      // Clean the text from emojis and markdown patterns for natural TTS reading
+      const cleanText = text
+        .replace(/[*_#`~>\[\]()]/g, '') // strip markdown
+        .substring(0, 250);
+
+      // We use the gtx client endpoint on translate.googleapis.com which is CORS and WebView/Standalone friendly
+      const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(cleanText)}&tl=${langCode}&client=gtx`;
+      
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      setCurrentlyReadingMessageId(msgId);
+
+      audio.onended = () => {
+        setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+      };
+
+      audio.onerror = (e) => {
+        console.warn('Online TTS playback error:', e);
+        setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+        showToast('حدث خطأ في تشغيل القارئ الصوتي للمتصفح.', 'warning');
+      };
+
+      audio.play().catch(err => {
+        console.warn('Audio autoplay blocked, prompting user:', err);
+        setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+        showToast('اضغط مجدداً لتشغيل الصوت.', 'warning');
+      });
+    } catch (err) {
+      console.error('Error in playOnlineTTS:', err);
+      setCurrentlyReadingMessageId(null);
+    }
+  };
+
+  const handleToggleReadMessage = (msgId: string, text: string) => {
+    // If already playing this message, stop it
+    if (currentlyReadingMessageId === msgId) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      if (utteranceRef.current) {
+        utteranceRef.current.onstart = null;
+        utteranceRef.current.onend = null;
+        utteranceRef.current.onerror = null;
+        utteranceRef.current = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setCurrentlyReadingMessageId(null);
+      return;
+    }
+
+    // Stop all other playbacks
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (utteranceRef.current) {
+      utteranceRef.current.onstart = null;
+      utteranceRef.current.onend = null;
+      utteranceRef.current.onerror = null;
+      utteranceRef.current = null;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    const hasArabic = /[\u0600-\u06FF]/.test(text);
+    const lang = hasArabic ? 'ar-SA' : 'en-US';
+
+    // Check if browser native SpeechSynthesis is fully functional
+    const isNativeSpeechSupported = 'speechSynthesis' in window && 
+                                    typeof window.speechSynthesis.speak === 'function';
+
+    if (!isNativeSpeechSupported) {
+      // Use the online TTS fallback immediately
+      playOnlineTTS(text, lang, msgId);
+      return;
+    }
+
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utteranceRef.current = utterance; // Essential fix for the Chromium garbage collection bug on Android/Samsung Internet!
+      utterance.lang = lang;
+
+      // Set voice to male if found
+      const maleVoice = getMaleVoice(lang);
+      if (maleVoice) {
+        utterance.voice = maleVoice;
+      }
+
+      let nativeSpoke = false;
+      let startTimeout: any = null;
+
+      utterance.onstart = () => {
+        nativeSpoke = true;
+        if (startTimeout) {
+          clearTimeout(startTimeout);
+          startTimeout = null;
+        }
+      };
+
+      utterance.onend = () => {
+        if (startTimeout) {
+          clearTimeout(startTimeout);
+          startTimeout = null;
+        }
+        if (utteranceRef.current === utterance) {
+          utteranceRef.current = null;
+        }
+        setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+      };
+
+      utterance.onerror = (event) => {
+        if (startTimeout) {
+          clearTimeout(startTimeout);
+          startTimeout = null;
+        }
+        console.warn('Native speech error, switching to Google TTS fallback:', event);
+        if (utteranceRef.current === utterance) {
+          utteranceRef.current = null;
+        }
+        if (!nativeSpoke) {
+          playOnlineTTS(text, lang, msgId);
+        } else {
+          setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+        }
+      };
+
+      // Set safety timeout: if native speech synthesis doesn't trigger "onstart" within 350ms,
+      // it means the system's TTS engine is stuck, unconfigured, or muted. Fallback to Google TTS immediately.
+      startTimeout = setTimeout(() => {
+        if (!nativeSpoke) {
+          console.warn('Native speech onstart timed out. Falling back to Google TTS.');
+          if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+          }
+          if (utteranceRef.current === utterance) {
+            utteranceRef.current = null;
+          }
+          playOnlineTTS(text, lang, msgId);
+        }
+      }, 350);
+
+      setCurrentlyReadingMessageId(msgId);
+      window.speechSynthesis.speak(utterance);
+
+      // Crucial fix for Samsung Internet & certain Android WebViews:
+      // Calling resume() right after speak() unblocks the engine if it is in a paused/sleep state.
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch (err) {
+      console.warn('Error initiating native speech, falling back to online TTS:', err);
+      playOnlineTTS(text, lang, msgId);
+    }
+  };
+
+  useEffect(() => {
+    if (toastMessage) {
+      const timer = setTimeout(() => {
+        setToastMessage(null);
+      }, 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [toastMessage]);
+
+  // Optimistic reactions state
+  const [optimisticReactions, setOptimisticReactions] = useState<Record<string, Record<string, string[]>>>({});
+
+  const getMessageReactions = (msg: Message): Record<string, string[]> => {
+    if (optimisticReactions[msg.id] !== undefined) {
+      return optimisticReactions[msg.id];
+    }
+    
+    if (msg.reactions) {
+      if (typeof msg.reactions === 'string') {
+        try {
+          return JSON.parse(msg.reactions);
+        } catch (e) {
+          return {};
+        }
+      }
+      return msg.reactions as Record<string, string[]>;
+    }
+    
+    return {};
+  };
+
+  const lastStatusSentRef = useRef<'typing' | 'recording' | 'idle'>('idle');
+  const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const statusChannelRef = useRef<any>(null);
+  
+  // Message long-press / context menu states
+  const [activeMenuMessage, setActiveMenuMessage] = useState<Message | null>(null);
+  const [showCopySuccess, setShowCopySuccess] = useState<boolean>(false);
+  const touchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isLongPressRef = useRef<boolean>(false);
+
+  // Multi-select and forwarding states
+  const [isSelectMode, setIsSelectMode] = useState<boolean>(false);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
+  const [isForwardModalOpen, setIsForwardModalOpen] = useState<boolean>(false);
+  const [forwardMessages, setForwardMessages] = useState<Message[]>([]);
+  const [forwardSearchQuery, setForwardSearchQuery] = useState<string>('');
+  const [forwardedRecipientsStatus, setForwardedRecipientsStatus] = useState<Record<string, 'loading' | 'success' | 'error'>>({});
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
+
+  const toggleMessageSelection = (id: string) => {
+    setSelectedMessageIds((prev) =>
+      prev.includes(id) ? prev.filter((mid) => mid !== id) : [...prev, id]
+    );
+  };
+
+  const handleExecuteForward = async (recipientId: string) => {
+    if (forwardMessages.length === 0) return;
+    
+    setForwardedRecipientsStatus((prev) => ({ ...prev, [recipientId]: 'loading' }));
+
+    try {
+      for (const msg of forwardMessages) {
+        const { error } = await supabase
+          .from('fastsend_messages')
+          .insert({
+            sender_id: currentUser,
+            receiver_id: recipientId,
+            text: msg.text || null,
+            file_url: msg.file_url || null,
+            file_name: msg.file_name || null,
+            file_type: msg.file_type || null,
+            voice_url: msg.voice_url || null,
+            created_at: new Date().toISOString()
+          });
+
+        if (error) throw error;
+      }
+
+      setForwardedRecipientsStatus((prev) => ({ ...prev, [recipientId]: 'success' }));
+    } catch (err) {
+      console.error('Error forwarding messages:', err);
+      setForwardedRecipientsStatus((prev) => ({ ...prev, [recipientId]: 'error' }));
+      setToastMessage('فشل إعادة توجيه بعض الرسائل. الرجاء المحاولة مجدداً.');
+      setToastType('error');
+      setTimeout(() => setToastMessage(null), 3000);
+    }
+  };
+
+  // Clipboard copy and cut functions
+  const handleCopyMessage = async (msg: Message) => {
+    let textToCopy = '';
+    if (msg.text) {
+      if (msg.text.startsWith('CONTACT:')) {
+        const parts = msg.text.split(':');
+        textToCopy = `جهة اتصال: ${parts[1] || ''} - ${parts[2] || ''}`;
+      } else if (msg.text.startsWith('LOCATION:') || msg.text.startsWith('LIVE_LOCATION:')) {
+        const parts = msg.text.split(':');
+        textToCopy = `الموقع: https://maps.google.com/?q=${parts[1] || ''},${parts[2] || ''}`;
+      } else if (msg.text.startsWith('CALL_')) {
+        textToCopy = 'مكالمة صوتية';
+      } else {
+        textToCopy = msg.text;
+      }
+    } else if (msg.file_url) {
+      textToCopy = msg.file_url;
+    } else if (msg.voice_url) {
+      textToCopy = msg.voice_url;
+    }
+
+    if (textToCopy) {
+      try {
+        await navigator.clipboard.writeText(textToCopy);
+        setShowCopySuccess(true);
+        setTimeout(() => setShowCopySuccess(false), 2000);
+      } catch (err) {
+        console.error('Failed to copy to clipboard:', err);
+      }
+    }
+    setActiveMenuMessage(null);
+  };
+
+  const handleCutMessage = async (msg: Message) => {
+    let textToCopy = '';
+    if (msg.text) {
+      if (msg.text.startsWith('CONTACT:')) {
+        const parts = msg.text.split(':');
+        textToCopy = `جهة اتصال: ${parts[1] || ''} - ${parts[2] || ''}`;
+      } else if (msg.text.startsWith('LOCATION:') || msg.text.startsWith('LIVE_LOCATION:')) {
+        const parts = msg.text.split(':');
+        textToCopy = `الموقع: https://maps.google.com/?q=${parts[1] || ''},${parts[2] || ''}`;
+      } else if (msg.text.startsWith('CALL_')) {
+        textToCopy = 'مكالمة صوتية';
+      } else {
+        textToCopy = msg.text;
+      }
+    } else if (msg.file_url) {
+      textToCopy = msg.file_url;
+    } else if (msg.voice_url) {
+      textToCopy = msg.voice_url;
+    }
+
+    if (textToCopy) {
+      try {
+        await navigator.clipboard.writeText(textToCopy);
+        setShowCopySuccess(true);
+        setTimeout(() => setShowCopySuccess(false), 2000);
+      } catch (err) {
+        console.error('Failed to copy to clipboard for cut:', err);
+      }
+    }
+    onDeleteMessage(msg.id);
+    setActiveMenuMessage(null);
+  };
+
+  const handleDeleteMessageAction = (msg: Message) => {
+    onDeleteMessage(msg.id);
+    setActiveMenuMessage(null);
+  };
+
+  const handleToggleReaction = async (msg: Message, emoji: string) => {
+    if (!currentUser) return;
+
+    // Clone or initialize the reactions object using helper
+    const currentReactions = { ...getMessageReactions(msg) };
+
+    // Find if current user already reacted with this emoji
+    const usersWhoReacted = currentReactions[emoji] || [];
+    let newUsers: string[];
+
+    if (usersWhoReacted.includes(currentUser)) {
+      // Remove user
+      newUsers = usersWhoReacted.filter(u => u !== currentUser);
+    } else {
+      // Add user
+      newUsers = [...usersWhoReacted, currentUser];
+    }
+
+    if (newUsers.length === 0) {
+      delete currentReactions[emoji];
+    } else {
+      currentReactions[emoji] = newUsers;
+    }
+
+    // Immediately update local optimistic state
+    setOptimisticReactions(prev => ({
+      ...prev,
+      [msg.id]: currentReactions
+    }));
+
+    try {
+      const { error } = await supabase
+        .from('fastsend_messages')
+        .update({ reactions: currentReactions })
+        .eq('id', msg.id);
+
+      if (error) {
+        console.warn('Failed to update reaction in Supabase:', error.message || error);
+        if (error.message && error.message.includes('column "reactions" of relation "fastsend_messages" does not exist')) {
+          showToast('يرجى تحديث بنية الجداول في Supabase بإعادة نسخ كود التهيئة لتمكين التفاعلات.', 'warning');
+        } else {
+          showToast('فشل تحديث التفاعل في قاعدة البيانات.', 'error');
+        }
+      }
+    } catch (err: any) {
+      console.warn('Error handling reaction toggle:', err?.message || err);
+    }
+  };
+
+  const handleOpenMessageOptions = (msg: Message) => {
+    // Avoid opening context menu for RTC signals/metadata
+    const txt = msg.text || '';
+    if (
+      txt.startsWith('SDP_OFFER:') ||
+      txt.startsWith('SDP_ANSWER:') ||
+      txt.startsWith('ICE_CANDIDATE:')
+    ) {
+      return;
+    }
+    setActiveMenuMessage(msg);
+  };
+
+  const handleTouchStart = (msg: Message) => {
+    isLongPressRef.current = false;
+    if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+    
+    touchTimerRef.current = setTimeout(() => {
+      isLongPressRef.current = true;
+      handleOpenMessageOptions(msg);
+    }, 600);
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+    }
+    if (isLongPressRef.current) {
+      e.preventDefault();
+    }
+  };
+
+  const handleTouchMove = () => {
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent, msg: Message) => {
+    e.preventDefault();
+    handleOpenMessageOptions(msg);
+  };
+
+  // Cleanup active geolocation watches on unmount
+  useEffect(() => {
+    return () => {
+      Object.values(activeWatchesRef.current).forEach((id: any) => {
+        navigator.geolocation.clearWatch(id);
+      });
+    };
+  }, []);
+
+  // Real-time broadcast helper
+  const broadcastStatus = async (status: 'typing' | 'recording' | 'idle') => {
+    if (lastStatusSentRef.current === status) return;
+    lastStatusSentRef.current = status;
+
+    // Use the persistent, subscribed channel if available to ensure reliable WebSocket broadcasts
+    if (statusChannelRef.current) {
+      statusChannelRef.current.send({
+        type: 'broadcast',
+        event: 'status_update',
+        payload: {
+          sender: currentUser,
+          roomId: activeChatId,
+          status: status
+        }
+      });
+    }
+
+    try {
+      await supabase
+        .from('fastsend_profiles')
+        .update({ is_typing: status === 'typing' })
+        .eq('username', currentUser);
+    } catch (err) {
+      console.warn('Failed to update is_typing status:', err);
+    }
+  };
+
+  // Listen to incoming real-time status broadcasts (typing, recording, idle)
+  useEffect(() => {
+    if (!currentUser || !activeChatId) return;
+
+    // Reset statuses when changing rooms
+    setActiveStatuses({});
+    lastStatusSentRef.current = 'idle';
+
+    const statusChannel = supabase.channel('fastsend_realtime_status', {
+      config: {
+        broadcast: { self: false }
+      }
+    });
+
+    statusChannel
+      .on('broadcast', { event: 'status_update' }, ({ payload }) => {
+        if (payload && payload.sender !== currentUser) {
+          const isTargetMatch = 
+            // For global or group chats, the room IDs match exactly
+            payload.roomId === activeChatId ||
+            // For private chats, the sender's activeChatId is the recipient (current user) and sender is current active contact
+            (payload.roomId === currentUser && payload.sender === activeChatId);
+
+          if (isTargetMatch) {
+            setActiveStatuses((prev) => ({
+              ...prev,
+              [payload.sender]: payload.status
+            }));
+          }
+        }
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          console.log('Successfully subscribed to fastsend_realtime_status broadcast channel');
+        }
+      });
+
+    statusChannelRef.current = statusChannel;
+
+    return () => {
+      supabase.removeChannel(statusChannel);
+      statusChannelRef.current = null;
+    };
+  }, [currentUser, activeChatId]);
+
+  // Handle typing status broadcast based on input changes
+  useEffect(() => {
+    if (!inputText) {
+      broadcastStatus('idle');
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      return;
+    }
+
+    broadcastStatus('typing');
+
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      broadcastStatus('idle');
+    }, 3000);
+
+    return () => {
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    };
+  }, [inputText]);
+
+  // Handle voice recording status broadcast based on active recording state
+  useEffect(() => {
+    if (isRecordingState) {
+      broadcastStatus('recording');
+    } else {
+      broadcastStatus('idle');
+    }
+  }, [isRecordingState]);
+
+  // Helper to parse active statuses for header subtitle
+  const getActiveStatusText = () => {
+    // 1. Prioritize database-backed or broadcast-backed is_typing status if in private chat
+    if (activeChatId && !activeChatId.startsWith('group_') && activeChatId !== 'global') {
+      if (activeContact?.is_typing || activeStatuses[activeChatId] === 'typing') {
+        return 'يكتب الآن...';
+      }
+      if (activeStatuses[activeChatId] === 'recording') {
+        return 'يسجل رسالة صوتية...';
+      }
+    }
+
+    const list = Object.entries(activeStatuses)
+      .filter(([user, stat]) => stat !== 'idle')
+      .map(([user, stat]) => {
+        const arabicAction = stat === 'typing' ? 'يكتب الآن...' : 'يسجل رسالة صوتية...';
+        if (activeChatId === 'global' || activeChatId.startsWith('group_')) {
+          return `${user} ${arabicAction}`;
+        }
+        return arabicAction;
+      });
+
+    if (list.length === 0) return null;
+    return list.join('، ');
+  };
+
+  // Append clicked emoji to the text input
+  const handleAddEmoji = (emoji: string) => {
+    setInputText((prev) => prev + emoji);
+  };
   
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -107,6 +797,167 @@ export default function ChatRoom({
     setInputText('');
   };
 
+  // 1. Send Current Location (Standard GPS)
+  const handleSendLocation = () => {
+    if (!navigator.geolocation) {
+      alert('ميزة تحديد المواقع الجغرافية غير مدعومة في هذا المتصفح.');
+      return;
+    }
+
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        onSendMessage(`LOCATION:${lat}:${lng}:موقعي المشترك`, null, null);
+        setIsLocating(false);
+        setShowAttachmentMenu(false);
+      },
+      (err) => {
+        setIsLocating(false);
+        alert('فشل تحديد موقعك الجغرافي. يرجى تفعيل الـ GPS والسماح بالإذن.');
+      },
+      { enableHighAccuracy: true }
+    );
+  };
+
+  // 2. Send Live Location (Real-time updates)
+  const handleSendLiveLocation = () => {
+    if (!navigator.geolocation) {
+      alert('ميزة تحديد المواقع الجغرافية غير مدعومة في هذا المتصفح.');
+      return;
+    }
+
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const watchId = `live_${Date.now()}`;
+        
+        const initialText = `LIVE_LOCATION:${watchId}:${lat}:${lng}:active`;
+        
+        onSendMessage(initialText, null, null);
+        setLiveLocationSharingActive(true);
+        setIsLocating(false);
+        setShowAttachmentMenu(false);
+
+        // Track live location with persistent root tracker
+        if (onStartLiveLocation) {
+          onStartLiveLocation(watchId, activeChatId);
+        } else {
+          // Fallback tracking with local watchPosition
+          const nativeWatchId = navigator.geolocation.watchPosition(
+            async (newPosition) => {
+              const newLat = newPosition.coords.latitude;
+              const newLng = newPosition.coords.longitude;
+
+              try {
+                const { data: lastMsgs } = await supabase
+                  .from('fastsend_messages')
+                  .select('id')
+                  .eq('sender_id', currentUser)
+                  .eq('receiver_id', activeChatId)
+                  .like('text', `LIVE_LOCATION:${watchId}:%`)
+                  .order('created_at', { ascending: false })
+                  .limit(1);
+
+                if (lastMsgs && lastMsgs.length > 0) {
+                  const msgId = lastMsgs[0].id;
+                  await supabase
+                    .from('fastsend_messages')
+                    .update({ text: `LIVE_LOCATION:${watchId}:${newLat}:${newLng}:active` })
+                    .eq('id', msgId);
+                }
+              } catch (err) {
+                console.warn('Error updating live location coordinates:', err);
+              }
+            },
+            (err) => {
+              console.warn('watchPosition error:', err);
+            },
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+          );
+
+          activeWatchesRef.current[watchId] = nativeWatchId;
+        }
+      },
+      (err) => {
+        setIsLocating(false);
+        alert('فشل تحديد الموقع. يرجى التأكد من تشغيل الموقع والسماح بالإذن.');
+      },
+      { enableHighAccuracy: true }
+    );
+  };
+
+  // 3. Stop sharing Live Location
+  const handleStopLiveLocation = async (msgId: string, watchId: string, lat: string, lng: string) => {
+    try {
+      setLiveLocationSharingActive(false);
+
+      if (onStopLiveLocation) {
+        onStopLiveLocation(watchId, activeChatId, lat, lng, msgId);
+      } else {
+        if (activeWatchesRef.current[watchId]) {
+          navigator.geolocation.clearWatch(activeWatchesRef.current[watchId]);
+          delete activeWatchesRef.current[watchId];
+        }
+
+        await supabase
+          .from('fastsend_messages')
+          .update({ text: `LIVE_LOCATION:${watchId}:${lat}:${lng}:stopped` })
+          .eq('id', msgId);
+      }
+    } catch (e) {
+      console.error('Error stopping live location watch:', e);
+    }
+  };
+
+  // 4. Contact Picker - Attempt Native first, fall back to modal
+  const handleContactSharingTrigger = async () => {
+    setShowAttachmentMenu(false);
+    
+    // Check if Contact Picker API is available
+    if ('contacts' in navigator && 'ContactsManager' in window) {
+      try {
+        const props = ['name', 'tel'];
+        const opts = { multiple: false };
+        const contacts = await (navigator as any).contacts.select(props, opts);
+        if (contacts && contacts.length > 0) {
+          const picked = contacts[0];
+          const name = picked.name?.[0] || 'جهة اتصال جديدة';
+          const tel = picked.tel?.[0] || '';
+          onSendMessage(`CONTACT:${name}:${tel}`, null, null);
+          return;
+        }
+      } catch (e) {
+        console.warn('Native contact selection failed/ignored:', e);
+      }
+    }
+
+    // Open Fallback Custom Modal
+    setShowContactModal(true);
+  };
+
+  // 5. Send Custom Contact Form Info
+  const handleSendCustomContact = () => {
+    if (!contactName.trim() && !selectedContactUser) {
+      alert('يرجى اختيار مستخدم أو كتابة اسم جهة اتصال.');
+      return;
+    }
+
+    const finalName = selectedContactUser || contactName.trim();
+    const finalPhone = contactPhone.trim() || 'لا يوجد رقم هاتف';
+
+    onSendMessage(`CONTACT:${finalName}:${finalPhone}`, null, null);
+    
+    // Reset state
+    setContactName('');
+    setContactPhone('');
+    setSelectedContactUser('');
+    setShowContactModal(false);
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -134,6 +985,7 @@ export default function ChatRoom({
   const handleSendVoice = (audioBase64: string) => {
     onSendMessage('', null, audioBase64);
     setShowVoiceRecorder(false);
+    setIsRecordingState(false);
   };
 
   // Helper to check if file is an image
@@ -177,16 +1029,43 @@ export default function ChatRoom({
     setSelectedMembers([]);
   };
 
+  const colorMap: Record<string, { bg: string; text: string; border: string; accentBg: string; buttonBg: string; fromColor: string; toColor: string; inputBorder: string }> = {
+    teal: { bg: 'bg-teal-600', text: 'text-teal-400', border: 'border-teal-500/20', accentBg: 'bg-teal-500/10', buttonBg: 'bg-teal-600 hover:bg-teal-500', fromColor: 'from-teal-600', toColor: 'to-cyan-500', inputBorder: 'focus:border-teal-500' },
+    rose: { bg: 'bg-rose-600', text: 'text-rose-400', border: 'border-rose-500/20', accentBg: 'bg-rose-500/10', buttonBg: 'bg-rose-600 hover:bg-rose-500', fromColor: 'from-rose-600', toColor: 'to-pink-500', inputBorder: 'focus:border-rose-500' },
+    indigo: { bg: 'bg-indigo-600', text: 'text-indigo-400', border: 'border-indigo-500/20', accentBg: 'bg-indigo-500/10', buttonBg: 'bg-indigo-600 hover:bg-indigo-500', fromColor: 'from-indigo-600', toColor: 'to-blue-500', inputBorder: 'focus:border-indigo-500' },
+    amber: { bg: 'bg-amber-600', text: 'text-amber-400', border: 'border-amber-500/20', accentBg: 'bg-amber-500/10', buttonBg: 'bg-amber-600 hover:bg-amber-500', fromColor: 'from-amber-600', toColor: 'to-orange-500', inputBorder: 'focus:border-amber-500' },
+    emerald: { bg: 'bg-emerald-600', text: 'text-emerald-400', border: 'border-emerald-500/20', accentBg: 'bg-emerald-500/10', buttonBg: 'bg-emerald-600 hover:bg-emerald-500', fromColor: 'from-emerald-600', toColor: 'to-teal-500', inputBorder: 'focus:border-emerald-500' },
+    violet: { bg: 'bg-violet-600', text: 'text-violet-400', border: 'border-violet-500/20', accentBg: 'bg-violet-500/10', buttonBg: 'bg-violet-600 hover:bg-violet-500', fromColor: 'from-violet-600', toColor: 'to-fuchsia-500', inputBorder: 'focus:border-violet-500' },
+  };
+
+  const activeColor = colorMap[themeColor] || colorMap.teal;
+  const wallpaperStyle = chatWallpaper 
+    ? { backgroundImage: `url(${chatWallpaper})`, backgroundSize: 'cover', backgroundPosition: 'center' } 
+    : {};
+
   return (
-    <div className="flex flex-col h-full bg-transparent text-white overflow-hidden relative">
+    <div 
+      className={`flex flex-col h-full overflow-hidden relative transition-all duration-300 ${
+        themeMode === 'light' ? 'light-mode-eye-safe text-slate-800' : 'bg-transparent text-white'
+      }`}
+      style={wallpaperStyle}
+    >
       
       {/* Chat Header */}
-      <div className="bg-white/5 backdrop-blur-md border-b border-white/10 px-6 py-4 flex items-center justify-between shadow-sm" dir="rtl">
+      <div className={`px-6 py-4 flex items-center justify-between border-b transition-colors duration-300 shrink-0 sticky top-0 z-20 ${
+        themeMode === 'light' 
+          ? 'bg-white border-slate-300 shadow-sm' 
+          : 'bg-slate-900 border-white/10 shadow-lg'
+      }`} dir="rtl">
         <div className="flex items-center gap-3 overflow-hidden">
           {onBack && (
             <button 
               onClick={onBack} 
-              className="p-2 text-white/70 hover:text-white md:hidden bg-white/10 hover:bg-white/20 rounded-xl transition cursor-pointer"
+              className={`p-2 rounded-xl transition cursor-pointer md:hidden ${
+                themeMode === 'light'
+                  ? 'text-slate-600 hover:text-slate-800 bg-slate-100 hover:bg-slate-200'
+                  : 'text-white/70 hover:text-white bg-white/10 hover:bg-white/20'
+              }`}
               title="رجوع للقائمة"
             >
               <ChevronLeft className="w-5 h-5 transform rotate-180" />
@@ -195,27 +1074,44 @@ export default function ChatRoom({
 
           {activeChatId === 'global' ? (
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-white/20 border border-white/10 flex items-center justify-center text-white shadow-md">
-                <span className="text-sm font-bold">FS</span>
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold shadow-md ${
+                themeMode === 'light' ? 'bg-slate-100 text-slate-800' : 'bg-white/20 border border-white/10 text-white'
+              }`}>
+                <span className="text-sm">FS</span>
               </div>
               <div className="text-right">
-                <h3 className="font-bold text-white text-sm md:text-base">الدردشة العامة الجماعية</h3>
-                <p className="text-green-400 text-[10px] font-semibold flex items-center gap-1 uppercase tracking-wider">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                  <span>Active Stream</span>
-                </p>
+                <h3 className={`font-bold text-sm md:text-base ${themeMode === 'light' ? 'text-slate-800' : 'text-white'}`}>الدردشة العامة الجماعية</h3>
+                {getActiveStatusText() ? (
+                  <p className="text-teal-400 text-[10px] font-bold animate-pulse flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-ping shrink-0" />
+                    <span>{getActiveStatusText()}</span>
+                  </p>
+                ) : (
+                  <p className={`${themeMode === 'light' ? 'text-teal-600' : 'text-teal-400'} text-[10px] font-semibold flex items-center gap-1 tracking-wider`}>
+                    <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${themeMode === 'light' ? 'bg-teal-600' : 'bg-teal-400'}`} />
+                    <span>نشط الآن</span>
+                  </p>
+                )}
               </div>
             </div>
           ) : activeChatId.startsWith('group_') ? (
             <div className="flex items-center gap-3 overflow-hidden">
-              <div className="w-10 h-10 rounded-2xl bg-teal-500/20 border border-teal-500/30 flex items-center justify-center text-teal-300 shadow-md shrink-0">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-md shrink-0 ${
+                themeMode === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-teal-500/20 border border-teal-500/30 text-teal-300'
+              }`}>
                 <Users className="w-5 h-5" />
               </div>
               <div className="text-right min-w-0">
-                <h3 className="font-bold text-white text-sm md:text-base truncate">{activeGroup?.name || 'مجموعة محادثة'}</h3>
-                <p className="text-[10px] text-white/50 truncate max-w-[150px] sm:max-w-xs md:max-w-md">
-                  الأعضاء: {activeGroup?.members}
-                </p>
+                <h3 className={`font-bold text-sm md:text-base truncate ${themeMode === 'light' ? 'text-slate-800' : 'text-white'}`}>{activeGroup?.name || 'مجموعة محادثة'}</h3>
+                {getActiveStatusText() ? (
+                  <p className="text-teal-400 text-[10px] font-bold animate-pulse truncate max-w-[150px] sm:max-w-xs md:max-w-md">
+                    {getActiveStatusText()}
+                  </p>
+                ) : (
+                  <p className={`text-[10px] truncate max-w-[150px] sm:max-w-xs md:max-w-md ${themeMode === 'light' ? 'text-slate-500' : 'text-white/50'}`}>
+                    الأعضاء: {activeGroup?.members}
+                  </p>
+                )}
               </div>
             </div>
           ) : (
@@ -229,30 +1125,63 @@ export default function ChatRoom({
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-2xl bg-white/5 flex items-center justify-center text-white/80 border border-white/10">
+                  <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border ${
+                    themeMode === 'light' ? 'bg-slate-100 border-slate-200 text-slate-600' : 'bg-white/5 border-white/10 text-white/80'
+                  }`}>
                     <User className="w-5 h-5" />
                   </div>
                 )}
-                <span className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-indigo-950 ${
-                  activeContact?.status === 'online' ? 'bg-green-400 animate-pulse' : 'bg-red-500'
+                <span className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${
+                  themeMode === 'light' ? 'border-white' : 'border-indigo-950'
+                } ${
+                  isUserOnline(activeContact) ? 'bg-green-400 animate-pulse' : 'bg-red-500'
                 }`} />
               </div>
-              <div className="text-right">
-                <h3 className="font-bold text-white text-sm md:text-base">{activeContact?.username}</h3>
-                <p className="text-[10px] font-semibold uppercase tracking-wider">
-                  {activeContact?.status === 'online' ? (
-                    <span className="text-green-400">Active Stream</span>
-                  ) : (
-                    <span className="text-white/40">Offline</span>
+              <div className="text-right font-sans">
+                <h3 className={`font-bold text-sm md:text-base flex items-center gap-1.5 ${themeMode === 'light' ? 'text-slate-800' : 'text-white'}`}>
+                  <span>{activeContact?.username}</span>
+                  {activeContact?.custom_status && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-teal-300 font-normal border border-white/5">
+                      {activeContact.custom_status}
+                    </span>
                   )}
-                </p>
+                </h3>
+                {getActiveStatusText() ? (
+                  <p className="text-teal-400 text-[10px] font-bold animate-pulse flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-ping shrink-0" />
+                    <span>{getActiveStatusText()}</span>
+                  </p>
+                ) : (
+                  <p className="text-[10px] font-semibold tracking-wider">
+                    {isUserOnline(activeContact) ? (
+                      <span className={themeMode === 'light' ? 'text-teal-600' : 'text-teal-400'}>متصل الآن</span>
+                    ) : (
+                      <span className={themeMode === 'light' ? 'text-slate-400' : 'text-white/40'}>غير متصل</span>
+                    )}
+                  </p>
+                )}
               </div>
             </div>
           )}
         </div>
 
         {/* Header Action Controls */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          {activeChatId !== 'global' && !activeChatId.startsWith('group_') && onInitiateCall && (
+            <button
+              onClick={onInitiateCall}
+              className={`flex flex-col items-center justify-center text-[10px] font-bold p-2.5 rounded-xl border transition text-white cursor-pointer shadow hover:scale-[1.02] active:scale-[0.98] w-20 h-14 shrink-0 ${
+                themeMode === 'light'
+                  ? `${activeColor.buttonBg} border-slate-200`
+                  : `${activeColor.buttonBg} border-white/10`
+              }`}
+              title="اتصال صوتي"
+            >
+              <Phone className="w-5 h-5 mb-1 text-teal-300 animate-pulse" />
+              <span className="text-[9px] leading-none text-center">اتصال صوتي</span>
+            </button>
+          )}
+
           {activeChatId !== 'global' && (
             <button
               onClick={() => {
@@ -262,16 +1191,22 @@ export default function ChatRoom({
                 }
                 setShowAddGroupModal(true);
               }}
-              className="flex items-center gap-1.5 text-[11px] font-bold bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-xl border border-white/10 transition text-white cursor-pointer shadow"
-              title={activeChatId.startsWith('group_') ? "إضافة أعضاء للمجموعة" : "تحويل لمحادثة جماعية"}
+              className={`flex flex-col items-center justify-center text-[10px] font-bold p-2.5 rounded-xl border transition cursor-pointer shadow w-20 h-14 shrink-0 ${
+                themeMode === 'light'
+                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                  : 'bg-white/10 hover:bg-white/20 border-white/10 text-white'
+              }`}
+              title={activeChatId.startsWith('group_') ? "إضافة أعضاء للمحادثة المشتركة" : "إضافة أشخاص للمحادثة (طرف ثالث ورابع)"}
             >
-              <UserPlus className="w-3.5 h-3.5 text-teal-400" />
-              <span>{activeChatId.startsWith('group_') ? "إضافة أعضاء" : "تحويل لمجموعة"}</span>
+              <UserPlus className={`w-5 h-5 mb-1 ${themeMode === 'light' ? 'text-teal-600' : 'text-teal-400'}`} />
+              <span className="text-[9px] leading-none text-center">{activeChatId.startsWith('group_') ? "إضافة أعضاء" : "إضافة أشخاص"}</span>
             </button>
           )}
 
-          <div className="text-[10px] text-white/30 tracking-widest font-mono uppercase hidden lg:block">
-            Fast Send • v1.1.0
+          <div className={`text-[10px] tracking-widest font-mono uppercase hidden lg:block ${
+            themeMode === 'light' ? 'text-slate-400' : 'text-white/30'
+          }`}>
+            knock knock
           </div>
         </div>
       </div>
@@ -292,16 +1227,48 @@ export default function ChatRoom({
             </p>
           </div>
         ) : (
-          messages.map((msg) => {
-            const isMe = msg.sender_id === currentUser;
+          messages
+            .filter((msg) => {
+              const txt = msg.text || '';
+              // Hide low-level WebRTC signals completely from user message lists
+              return !(
+                txt.startsWith('SDP_OFFER:') ||
+                txt.startsWith('SDP_ANSWER:') ||
+                txt.startsWith('ICE_CANDIDATE:')
+              );
+            })
+            .map((msg) => {
+              const isMe = msg.sender_id === currentUser;
             return (
               <div 
                 key={msg.id}
-                className={`flex gap-2.5 max-w-[85%] md:max-w-[70%] group ${
+                className={`flex items-center gap-3 max-w-[90%] md:max-w-[75%] group transition-all duration-200 ${
                   isMe ? 'mr-auto flex-row-reverse' : 'ml-auto'
-                }`}
+                } ${isSelectMode ? 'w-full' : ''}`}
                 dir={isMe ? 'ltr' : 'rtl'}
               >
+                {/* Selection Checkbox for Select Mode */}
+                {isSelectMode && (
+                  <div 
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      toggleMessageSelection(msg.id);
+                    }}
+                    className="flex-shrink-0 cursor-pointer flex items-center justify-center p-1.5 rounded-full hover:bg-white/5 transition"
+                  >
+                    <div className={`w-5.5 h-5.5 rounded-full border-2 flex items-center justify-center transition-all duration-200 ${
+                      selectedMessageIds.includes(msg.id)
+                        ? 'bg-teal-500 border-teal-500 scale-110 shadow-md shadow-teal-500/30'
+                        : 'border-white/30 hover:border-white/60 bg-white/5'
+                    }`}>
+                      {selectedMessageIds.includes(msg.id) && (
+                        <Check className="w-3.5 h-3.5 text-white stroke-[3px]" />
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Avatar for global chat */}
                 {activeChatId === 'global' && !isMe && (
                   <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/10 flex-shrink-0 flex items-center justify-center text-[10px] font-bold text-white overflow-hidden shadow">
@@ -318,15 +1285,212 @@ export default function ChatRoom({
                     </span>
                   )}
 
-                  <div className={`rounded-2xl p-4 shadow-lg relative text-right transition-all duration-200 backdrop-blur-md ${
-                    isMe 
-                      ? 'bg-indigo-600/40 border border-white/20 text-white rounded-tl-none' 
-                      : 'bg-white/10 border border-white/10 text-white rounded-tr-none'
-                  }`} dir="rtl">
+                  <div 
+                    className={`rounded-2xl p-4 shadow-lg relative text-right transition-all duration-200 backdrop-blur-md cursor-pointer hover:brightness-110 active:scale-[0.99] select-none ${
+                      isSelectMode && selectedMessageIds.includes(msg.id)
+                        ? 'bg-teal-500/20 border-2 border-teal-400 text-white rounded-tl-none ring-2 ring-teal-500/20 shadow-teal-500/10 shadow-xl'
+                        : isMe 
+                          ? 'bg-indigo-600/40 border border-white/20 text-white rounded-tl-none' 
+                          : 'bg-white/10 border border-white/10 text-white rounded-tr-none'
+                    }`} 
+                    dir="rtl"
+                    onClick={(e) => {
+                      if (isSelectMode) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        toggleMessageSelection(msg.id);
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      if (isSelectMode) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        toggleMessageSelection(msg.id);
+                      } else {
+                        handleContextMenu(e, msg);
+                      }
+                    }}
+                    onTouchStart={() => {
+                      if (!isSelectMode) {
+                        handleTouchStart(msg);
+                      }
+                    }}
+                    onTouchEnd={(e) => {
+                      if (isSelectMode) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        toggleMessageSelection(msg.id);
+                      } else {
+                        handleTouchEnd(e);
+                      }
+                    }}
+                    onTouchMove={handleTouchMove}
+                  >
                     
-                    {/* 1. TEXT CONTENT */}
+                    {/* 1. TEXT CONTENT OR CUSTOM CARD */}
                     {msg.text && (
-                      <p className="text-sm leading-relaxed break-words">{msg.text}</p>
+                      (() => {
+                        if (msg.text.startsWith('CONTACT:')) {
+                          const parts = msg.text.split(':');
+                          const contactName = parts[1] || 'جهة اتصال';
+                          const contactPhone = parts[2] || 'لا يوجد هاتف';
+                          
+                          // Generate VCF card download link
+                          const vcardData = `BEGIN:VCARD\nVERSION:3.0\nFN:${contactName}\nTEL:${contactPhone}\nEND:VCARD`;
+                          const vcardBlob = new Blob([vcardData], { type: 'text/vcard' });
+                          const vcardUrl = URL.createObjectURL(vcardBlob);
+
+                          return (
+                            <div className="p-3 bg-slate-950/60 border border-white/10 rounded-xl space-y-3 max-w-xs" dir="rtl">
+                              <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-full bg-teal-500/20 border border-teal-500/30 flex items-center justify-center text-teal-300 shrink-0">
+                                  <Contact className="w-5.5 h-5.5" />
+                                </div>
+                                <div className="text-right flex-1 min-w-0">
+                                  <h4 className="text-xs font-bold text-white truncate">{contactName}</h4>
+                                  <p className="text-[10px] text-slate-400 font-mono truncate">{contactPhone}</p>
+                                </div>
+                              </div>
+                              <div className="flex gap-2 border-t border-white/10 pt-2 text-[10px] font-bold">
+                                <a
+                                  href={`tel:${contactPhone}`}
+                                  className="flex-1 py-1.5 px-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg flex items-center justify-center gap-1 transition shadow-sm"
+                                >
+                                  <Phone className="w-3 h-3" />
+                                  <span>اتصال</span>
+                                </a>
+                                <a
+                                  href={vcardUrl}
+                                  download={`${contactName}.vcf`}
+                                  className="flex-1 py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg flex items-center justify-center gap-1 transition"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>حفظ الرقم</span>
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        } else if (msg.text.startsWith('LOCATION:')) {
+                          const parts = msg.text.split(':');
+                          const lat = parts[1];
+                          const lng = parts[2];
+                          const label = parts[3] || 'موقع مشترك';
+                          
+                          return (
+                            <div className="bg-slate-950/60 border border-white/10 rounded-xl overflow-hidden max-w-xs space-y-2" dir="rtl">
+                              <div className="p-2 border-b border-white/10 flex items-center gap-2">
+                                <MapPin className="w-4 h-4 text-rose-500 animate-pulse" />
+                                <span className="text-xs font-bold text-white">{label}</span>
+                              </div>
+                              <iframe
+                                src={`https://www.openstreetmap.org/export/embed.html?bbox=${parseFloat(lng)-0.015}%2C${parseFloat(lat)-0.01}%2C${parseFloat(lng)+0.015}%2C${parseFloat(lat)+0.01}&layer=mapnik&marker=${lat}%2C${lng}`}
+                                className="w-full h-40 border-none bg-slate-900"
+                                style={{ pointerEvents: 'none' }}
+                                title="موقع مشترك"
+                              />
+                              <div className="p-2">
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full py-1.5 bg-rose-500 hover:bg-rose-600 text-white rounded-lg font-semibold text-[10px] flex items-center justify-center gap-1 transition shadow-sm"
+                                >
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  <span>فتح في خرائط Google</span>
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        } else if (msg.text.startsWith('LIVE_LOCATION:')) {
+                          const parts = msg.text.split(':');
+                          const watchId = parts[1];
+                          const lat = parts[2];
+                          const lng = parts[3];
+                          const status = parts[4] || 'active'; // 'active' or 'stopped'
+                          const isActive = status === 'active';
+
+                          return (
+                            <div className="bg-slate-950/60 border border-white/10 rounded-xl overflow-hidden max-w-xs space-y-2" dir="rtl">
+                              <div className="p-2 border-b border-white/10 flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <Navigation className={`w-4 h-4 ${isActive ? 'text-green-400 animate-spin' : 'text-slate-500'}`} />
+                                  <span className="text-xs font-bold text-white">موقع مباشر</span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-green-400 animate-pulse' : 'bg-rose-500'}`} />
+                                  <span className={`text-[9px] font-bold ${isActive ? 'text-green-400' : 'text-rose-500'}`}>
+                                    {isActive ? 'مباشر الآن' : 'انتهى البث'}
+                                  </span>
+                                </div>
+                              </div>
+                              <iframe
+                                src={`https://www.openstreetmap.org/export/embed.html?bbox=${parseFloat(lng)-0.015}%2C${parseFloat(lat)-0.01}%2C${parseFloat(lng)+0.015}%2C${parseFloat(lat)+0.01}&layer=mapnik&marker=${lat}%2C${lng}`}
+                                className="w-full h-40 border-none bg-slate-900"
+                                style={{ pointerEvents: 'none' }}
+                                title="موقع مباشر"
+                              />
+                              <div className="p-2 space-y-1.5">
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-[10px] flex items-center justify-center gap-1 transition shadow-sm"
+                                >
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  <span>تتبع في خرائط Google</span>
+                                </a>
+                                {isActive && isMe && (
+                                  <button
+                                    onClick={() => handleStopLiveLocation(msg.id, watchId, lat, lng)}
+                                    className="w-full py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg font-semibold text-[10px] flex items-center justify-center gap-1 transition"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    <span>إيقاف مشاركة الموقع</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        } else if (msg.text.startsWith('CALL_INITIATED:') || msg.text.startsWith('CALL_ACCEPTED:') || msg.text.startsWith('CALL_REJECTED:') || msg.text.startsWith('CALL_ENDED:')) {
+                          // Clean call logs inside chat bubble
+                          let textLabel = '⚙️ مكالمة صوتية';
+                          if (msg.text.startsWith('CALL_INITIATED:')) textLabel = '📞 مكالمة صوتية فائتة أو لم يتم الرد عليها';
+                          else if (msg.text.startsWith('CALL_ACCEPTED:')) textLabel = '🟢 مكالمة صوتية متصلة';
+                          else if (msg.text.startsWith('CALL_REJECTED:')) textLabel = '🔴 تم رفض المكالمة الصوتية';
+                          else if (msg.text.startsWith('CALL_ENDED:')) textLabel = '⏱️ انتهت المكالمة الصوتية';
+
+                          return (
+                            <p className="text-xs italic text-slate-400 font-medium flex items-center gap-1.5">
+                              <span>{textLabel}</span>
+                            </p>
+                          );
+                        } else {
+                          const isReading = currentlyReadingMessageId === msg.id;
+                          return (
+                            <div className="flex items-start gap-2.5">
+                              <p className="text-sm leading-relaxed break-words flex-grow">{msg.text}</p>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleReadMessage(msg.id, msg.text || '');
+                                }}
+                                className={`p-1.5 rounded-lg transition-all duration-200 cursor-pointer shrink-0 ${
+                                  isReading 
+                                    ? 'bg-teal-500/20 text-teal-400 scale-110 shadow' 
+                                    : 'text-white/40 hover:text-white hover:bg-white/5'
+                                }`}
+                                title={isReading ? 'إيقاف الاستماع' : 'استمع للرسالة'}
+                              >
+                                {isReading ? (
+                                  <VolumeX className="w-4 h-4 animate-pulse" />
+                                ) : (
+                                  <Volume2 className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                          );
+                        }
+                      })()
                     )}
 
                     {/* 2. VOICE MSG */}
@@ -336,24 +1500,35 @@ export default function ChatRoom({
 
                     {/* 3. IMAGES */}
                     {msg.file_url && isImageFile(msg.file_type, msg.file_name) && (
-                      <div className="mt-1 group relative overflow-hidden rounded-xl border border-white/10 bg-black/10 cursor-pointer">
+                      <div className="mt-1.5 group relative overflow-hidden rounded-2xl border border-white/10 bg-black/30 cursor-pointer w-56 h-36 sm:w-64 sm:h-44 transition-all duration-300 shadow-lg hover:shadow-black/40">
                         <img 
                           src={msg.file_url} 
                           alt={msg.file_name || 'صورة مشتركة'} 
-                          className="max-h-60 object-contain rounded-xl hover:scale-[1.02] transition duration-300"
+                          className="w-full h-full object-cover rounded-2xl group-hover:scale-105 transition-transform duration-500 ease-out"
                           onClick={() => setImagePreview(msg.file_url)}
                           referrerPolicy="no-referrer"
                         />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition duration-200 flex items-center justify-center">
-                          <a 
-                            href={msg.file_url} 
-                            download={msg.file_name || 'download.png'}
-                            className="p-2.5 bg-white/10 backdrop-blur-md rounded-full text-white hover:bg-white/20 transition"
-                            title="تحميل الصورة"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <Download className="w-5 h-5" />
-                          </a>
+                        {/* Hover Overlay with Magnifying/Download action indicators */}
+                        <div 
+                          className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-between p-3"
+                          onClick={() => setImagePreview(msg.file_url)}
+                        >
+                          <div className="flex justify-end">
+                            <a 
+                              href={msg.file_url} 
+                              download={msg.file_name || 'download.png'}
+                              className="p-1.5 bg-white/10 hover:bg-teal-500/80 hover:text-white backdrop-blur-md rounded-lg text-white/80 transition duration-200"
+                              title="تحميل الصورة"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Download className="w-4 h-4" />
+                            </a>
+                          </div>
+                          
+                          <div className="flex items-center gap-2 text-white/90 drop-shadow-md">
+                            <ZoomIn className="w-4 h-4 shrink-0" />
+                            <span className="text-[11px] font-medium tracking-wide">اضغط للتكبير</span>
+                          </div>
                         </div>
                       </div>
                     )}
@@ -386,27 +1561,67 @@ export default function ChatRoom({
                       </div>
                     )}
 
+                    {/* Render message reactions below the content, if any exist */}
+                    {Object.keys(getMessageReactions(msg)).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-2.5 justify-start" dir="rtl">
+                        {Object.entries(getMessageReactions(msg)).map(([emoji, users]) => {
+                          if (!users || users.length === 0) return null;
+                          const hasIReacted = users.includes(currentUser || '');
+                          return (
+                            <button
+                              key={emoji}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleReaction(msg, emoji);
+                              }}
+                              title={users.map(u => `@${u}`).join('، ')}
+                              className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] transition duration-200 cursor-pointer ${
+                                hasIReacted
+                                  ? 'bg-teal-500/20 border border-teal-500/40 text-teal-300 font-bold scale-105'
+                                  : 'bg-white/5 border border-white/10 text-white/80 hover:bg-white/10'
+                              }`}
+                            >
+                              <span>{emoji}</span>
+                              <span className="text-[9px] opacity-70">{users.length}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {/* Info bar: time & read checks */}
                     <div className="flex items-center gap-1 justify-end mt-1.5 opacity-60 text-[9px] select-none font-mono">
                       <span>{formatMsgTime(msg.created_at)}</span>
-                      {isMe && <CheckCheck className="w-3.5 h-3.5 text-white/80" />}
+                      {isMe && (
+                        msg.is_read ? (
+                          <CheckCheck 
+                            className="w-3.5 h-3.5 text-teal-400 font-bold transition-all duration-300 scale-105"
+                            title="تمت القراءة"
+                          />
+                        ) : (
+                          <Check 
+                            className="w-3.5 h-3.5 text-white/40 transition-all duration-300"
+                            title="تم الإرسال"
+                          />
+                        )
+                      )}
                     </div>
 
                   </div>
                 </div>
 
-                {/* Delete button (visible on hover) */}
-                <div className="flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150 shrink-0 self-center">
+                {/* Delete button (visible on hover for desktop, always visible but low opacity on touch screens) */}
+                <div className="flex items-center justify-center opacity-40 md:opacity-0 md:group-hover:opacity-100 hover:opacity-100 transition-opacity duration-150 shrink-0 self-center">
                   <button
                     onClick={() => {
-                      if (window.confirm('هل أنت متأكد من رغبتك في مسح هذه الرسالة؟')) {
+                      if (window.confirm('هل أنت متأكد من رغبتك في حذف هذه الرسالة أو الملف نهائياً؟')) {
                         onDeleteMessage(msg.id);
                       }
                     }}
-                    className="p-1.5 hover:bg-white/10 text-white/30 hover:text-rose-400 rounded-xl transition cursor-pointer"
-                    title="مسح الرسالة"
+                    className="p-2 hover:bg-white/10 text-white/40 hover:text-rose-400 rounded-xl transition cursor-pointer"
+                    title="حذف الرسالة أو الملف"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
 
@@ -414,99 +1629,578 @@ export default function ChatRoom({
             );
           })
         )}
+
+        {/* Real-time Typing Indicator Bubble */}
+        {(() => {
+          const isPartnerTyping = activeChatId && !activeChatId.startsWith('group_') && activeChatId !== 'global' && 
+            (activeContact?.is_typing || activeStatuses[activeChatId] === 'typing');
+          const typingGroupMembers = Object.entries(activeStatuses)
+            .filter(([user, stat]) => stat === 'typing' && user !== currentUser)
+            .map(([user]) => user);
+
+          const isGroupOrGlobal = activeChatId === 'global' || activeChatId.startsWith('group_');
+          const isAnyTyping = isPartnerTyping || (isGroupOrGlobal && typingGroupMembers.length > 0);
+
+          if (!isAnyTyping) return null;
+
+          const typingNames = isPartnerTyping 
+            ? `@${activeContact?.username || activeChatId}`
+            : typingGroupMembers.map(username => `@${username}`).join('، ');
+
+          return (
+            <div className="flex gap-2.5 max-w-[85%] md:max-w-[70%] animate-pulse mr-auto" dir="rtl">
+              <div className="flex flex-col gap-1 align-start text-right">
+                <span className="text-[10px] text-teal-400 font-bold px-1">{typingNames}</span>
+                <div className="bg-slate-900 border border-white/10 text-white rounded-2xl rounded-tr-sm p-3 shadow-md flex items-center gap-2">
+                  <span className="text-xs">يكتب الآن</span>
+                  <div className="flex gap-1 items-center">
+                    <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
+                    <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce [animation-delay:-0.15s]" />
+                    <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         <div ref={messagesEndRef} />
       </div>
 
       {/* Footer Area */}
-      <div className="bg-slate-900 border-t border-slate-850 p-3 shadow-lg">
-        {showVoiceRecorder ? (
-          <AudioRecorder 
-            onSendVoice={handleSendVoice} 
-            onCancel={() => setShowVoiceRecorder(false)} 
-          />
-        ) : (
-          <form onSubmit={handleSendText} className="flex items-center gap-2" dir="rtl">
-            {/* Attachment Button */}
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="p-2.5 text-slate-400 hover:text-teal-400 hover:bg-slate-800 rounded-xl transition flex-shrink-0"
-              title="إرفاق صورة أو ملف"
-            >
-              <Paperclip className="w-5.5 h-5.5" />
-            </button>
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileUpload}
-              className="hidden"
-            />
+      {isSelectMode ? (
+        <div className={`p-4 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4 shrink-0 z-50 border-t transition-colors duration-300 ${
+          themeMode === 'light'
+            ? 'bg-slate-100 border-slate-300 text-slate-800'
+            : 'bg-slate-900 border-slate-850 text-white'
+        }`} dir="rtl">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-500 animate-pulse">
+              <CheckCheck className="w-4 h-4" />
+            </div>
+            <div className="text-right leading-tight">
+              <span className="text-xs font-bold block">وضع التحديد المتعدد للرسائل</span>
+              <span className="text-[10px] text-teal-400 font-bold">تم تحديد {selectedMessageIds.length} من الرسائل</span>
+            </div>
+          </div>
 
-            {/* Microphone Button */}
+          <div className="flex items-center gap-2 w-full md:w-auto">
+            {/* Forward button */}
             <button
-              type="button"
-              onClick={() => setShowVoiceRecorder(true)}
-              className="p-2.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-xl transition flex-shrink-0"
-              title="تسجيل رسالة صوتية"
+              onClick={() => {
+                if (selectedMessageIds.length === 0) {
+                  setToastMessage('يرجى تحديد رسالة واحدة على الأقل لإعادة توجيهها');
+                  setToastType('warning');
+                  setTimeout(() => setToastMessage(null), 3000);
+                  return;
+                }
+                const msgs = messages.filter((m) => selectedMessageIds.includes(m.id));
+                setForwardMessages(msgs);
+                setIsForwardModalOpen(true);
+              }}
+              className="flex-1 md:flex-none py-2 px-4 bg-teal-500 hover:bg-teal-600 active:scale-95 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
             >
-              <Mic className="w-5.5 h-5.5" />
+              <Send className="w-3.5 h-3.5 transform rotate-180" />
+              <span>إعادة توجيه ({selectedMessageIds.length})</span>
             </button>
 
-            {/* Text Input Field */}
-            <div className="relative grow">
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder="اكتب رسالة سريعة هنا..."
-                className="w-full bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 rounded-xl py-2.5 px-4 focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 text-sm font-sans"
-              />
+            {/* Delete button */}
+            <button
+              onClick={() => {
+                if (selectedMessageIds.length === 0) {
+                  setToastMessage('يرجى تحديد رسالة واحدة على الأقل لحذفها');
+                  setToastType('warning');
+                  setTimeout(() => setToastMessage(null), 3000);
+                  return;
+                }
+                setShowDeleteConfirm(true);
+              }}
+              className="flex-1 md:flex-none py-2 px-4 bg-rose-500/10 hover:bg-rose-500 text-rose-500 hover:text-white border border-rose-500/20 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>حذف المحدد</span>
+            </button>
+
+            {/* Cancel button */}
+            <button
+              onClick={() => {
+                setIsSelectMode(false);
+                setSelectedMessageIds([]);
+              }}
+              className={`flex-1 md:flex-none py-2 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer border ${
+                themeMode === 'light'
+                  ? 'bg-white border-slate-300 hover:bg-slate-50 text-slate-700'
+                  : 'bg-white/5 border-white/10 hover:bg-white/10 text-white/90'
+              }`}
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>إلغاء</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className={`p-3 shadow-lg flex items-center gap-2 shrink-0 z-10 transition-colors duration-300 ${
+          themeMode === 'light'
+            ? 'bg-slate-100 border-t border-slate-300 text-slate-800'
+            : 'bg-slate-900 border-t border-slate-850 text-white'
+        }`} dir="rtl">
+          {/* Emoji Picker Popover Panel */}
+          {showEmojiPicker && (
+            <div className={`absolute bottom-18 right-4 left-4 backdrop-blur-xl p-4 rounded-2xl shadow-2xl z-30 animate-fade-in flex flex-col gap-3 max-h-72 ${
+              themeMode === 'light'
+                ? 'bg-white/98 border border-slate-300 text-slate-800'
+                : 'bg-slate-900/98 border border-white/10 text-white'
+            }`} dir="rtl">
+              <div className={`flex items-center justify-between border-b pb-2 ${
+                themeMode === 'light' ? 'border-slate-200' : 'border-white/5'
+              }`}>
+                <span className="text-xs font-bold text-teal-500">اختر رمزًا تعبيريًا ✨</span>
+                <button 
+                  type="button" 
+                  onClick={() => setShowEmojiPicker(false)}
+                  className={`text-xs cursor-pointer ${
+                    themeMode === 'light' ? 'text-slate-500 hover:text-slate-800' : 'text-white/40 hover:text-white'
+                  }`}
+                >
+                  إغلاق
+                </button>
+              </div>
+              
+              {/* Scrollable Categories of Emojis */}
+              <div className="overflow-y-auto pr-1 space-y-3 scrollbar-thin">
+                {EMOJI_CATEGORIES.map((cat) => (
+                  <div key={cat.name} className="space-y-1.5">
+                    <h4 className={`text-[10px] font-bold ${
+                      themeMode === 'light' ? 'text-slate-400' : 'text-white/40'
+                    }`}>{cat.name}</h4>
+                    <div className="grid grid-cols-8 gap-2">
+                      {cat.emojis.map((emoji, idx) => (
+                        <button
+                          key={`${emoji}-${idx}`}
+                          type="button"
+                          onClick={() => handleAddEmoji(emoji)}
+                          className={`text-2xl hover:scale-125 active:scale-95 transition-all p-1 rounded-lg cursor-pointer flex items-center justify-center select-none ${
+                            themeMode === 'light' ? 'hover:bg-slate-200' : 'hover:bg-white/5'
+                          }`}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Attachment Menu Popover Panel */}
+          {showAttachmentMenu && (
+            <div className={`absolute bottom-18 right-4 left-4 backdrop-blur-xl p-3.5 rounded-2xl shadow-2xl flex gap-3 flex-wrap items-center justify-around z-30 animate-fade-in ${
+              themeMode === 'light'
+                ? 'bg-white/95 border border-slate-300 text-slate-800'
+                : 'bg-slate-900/95 border border-white/10 text-white'
+            }`} dir="rtl">
               <button
                 type="button"
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-teal-400 transition"
+                onClick={() => {
+                  setShowAttachmentMenu(false);
+                  fileInputRef.current?.click();
+                }}
+                className={`flex flex-col items-center gap-1.5 p-2 rounded-xl transition cursor-pointer shrink-0 min-w-[70px] ${
+                  themeMode === 'light' ? 'hover:bg-slate-200' : 'hover:bg-white/5'
+                }`}
               >
-                <Smile className="w-5 h-5" />
+                <div className="w-10 h-10 rounded-full bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                  <ImageIcon className="w-5 h-5" />
+                </div>
+                <span className="text-[10px] font-bold">صورة أو ملف</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleContactSharingTrigger}
+                className={`flex flex-col items-center gap-1.5 p-2 rounded-xl transition cursor-pointer shrink-0 min-w-[70px] ${
+                  themeMode === 'light' ? 'hover:bg-slate-200' : 'hover:bg-white/5'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-full bg-teal-500/20 border border-teal-500/30 flex items-center justify-center text-teal-400">
+                  <Contact className="w-5 h-5" />
+                </div>
+                <span className="text-[10px] font-bold">جهة اتصال</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendLocation}
+                disabled={isLocating}
+                className={`flex flex-col items-center gap-1.5 p-2 rounded-xl transition cursor-pointer shrink-0 min-w-[70px] disabled:opacity-40 ${
+                  themeMode === 'light' ? 'hover:bg-slate-200' : 'hover:bg-white/5'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-full bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-400">
+                  <MapPin className="w-5 h-5" />
+                </div>
+                <span className="text-[10px] font-bold">{isLocating ? 'جاري التحديد...' : 'موقعك'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendLiveLocation}
+                disabled={isLocating}
+                className={`flex flex-col items-center gap-1.5 p-2 rounded-xl transition cursor-pointer shrink-0 min-w-[70px] disabled:opacity-40 ${
+                  themeMode === 'light' ? 'hover:bg-slate-200' : 'hover:bg-white/5'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-full bg-green-500/20 border border-green-500/30 flex items-center justify-center text-green-400">
+                  <Navigation className={`w-5 h-5 ${liveLocationSharingActive ? 'animate-spin' : ''}`} />
+                </div>
+                <span className="text-[10px] font-bold">موقع مباشر</span>
+              </button>
+            </div>
+          )}
+
+          {/* Attachment Toggle Button */}
+          <button
+            type="button"
+            onClick={() => setShowAttachmentMenu(!showAttachmentMenu)}
+            className={`p-2.5 rounded-xl transition flex-shrink-0 cursor-pointer ${
+              showAttachmentMenu 
+                ? themeMode === 'light' ? 'text-teal-600 bg-slate-200' : 'text-teal-400 bg-slate-800'
+                : themeMode === 'light' ? 'text-slate-500 hover:text-teal-600 hover:bg-slate-200' : 'text-slate-400 hover:text-teal-400 hover:bg-slate-800'
+            }`}
+            title="خيارات الإرفاق والمشاركة"
+          >
+            <Paperclip className={`w-5.5 h-5.5 transform transition-transform duration-200 ${showAttachmentMenu ? 'rotate-45' : ''}`} />
+          </button>
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileUpload}
+            className="hidden"
+          />
+
+          {showVoiceRecorder ? (
+            <div className="flex-1 min-w-0">
+              <AudioRecorder 
+                onSendVoice={handleSendVoice} 
+                onCancel={() => {
+                  setShowVoiceRecorder(false);
+                  setIsRecordingState(false);
+                }} 
+                onRecordingStateChange={setIsRecordingState}
+              />
+            </div>
+          ) : (
+            <form onSubmit={handleSendText} className="flex-1 flex items-center gap-2 min-w-0">
+              {/* Submit Button */}
+              <button
+                type="submit"
+                disabled={!inputText.trim()}
+                className="p-3 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 disabled:from-teal-500/40 disabled:to-emerald-500/40 disabled:opacity-40 disabled:scale-100 disabled:cursor-not-allowed text-white rounded-full transition-all duration-200 transform hover:scale-105 active:scale-95 shadow-md hover:shadow-lg flex-shrink-0 flex items-center justify-center cursor-pointer relative overflow-hidden group"
+                title="إرسال"
+              >
+                <div className="absolute inset-0 bg-white/20 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none" />
+                <Send className="w-5 h-5 transform rotate-180 transition-transform duration-300 group-hover:scale-110" />
+              </button>
+
+              {/* Microphone Button */}
+              <button
+                type="button"
+                onClick={() => setShowVoiceRecorder(true)}
+                className={`p-2.5 rounded-xl transition flex-shrink-0 cursor-pointer ${
+                  themeMode === 'light'
+                    ? 'text-slate-500 hover:text-rose-600 hover:bg-slate-200'
+                    : 'text-slate-400 hover:text-rose-400 hover:bg-slate-800'
+                }`}
+                title="تسجيل رسالة صوتية"
+              >
+                <Mic className="w-5.5 h-5.5" />
+              </button>
+
+              {/* Text Input Field */}
+              <div className="relative grow">
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="اكتب رسالة سريعة هنا..."
+                  className={`w-full rounded-xl py-2.5 px-4 focus:outline-none focus:ring-1 text-sm font-sans transition-colors duration-200 ${
+                    themeMode === 'light'
+                      ? 'bg-white border border-slate-300 text-slate-800 placeholder-slate-400 focus:border-teal-500 focus:ring-teal-200'
+                      : 'bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 focus:border-teal-500/60 focus:ring-teal-500/30'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                  className={`absolute left-2.5 top-1/2 -translate-y-1/2 transition cursor-pointer ${
+                    showEmojiPicker ? 'text-teal-500 font-bold' : 'text-slate-400 hover:text-teal-500'
+                  }`}
+                  title="إضافة رمز تعبيري"
+                >
+                  <Smile className="w-5 h-5" />
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Image Preview Overlay Modal */}
+      <AnimatePresence>
+        {imagePreview && (
+          <motion.div 
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            onClick={() => {
+              setImagePreview(null);
+              setModalZoom(1); // reset zoom
+            }}
+            className="fixed inset-0 bg-black/95 backdrop-blur-md flex flex-col items-center justify-center z-50 p-4"
+          >
+            {/* Top Bar with actions */}
+            <div className="absolute top-4 left-4 right-4 flex justify-between items-center z-50" onClick={(e) => e.stopPropagation()}>
+              {/* Left action items (zoom, download) */}
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setModalZoom(prev => Math.min(prev + 0.5, 3))}
+                  className="p-2.5 bg-slate-900/80 hover:bg-slate-800 border border-white/10 rounded-xl text-slate-300 hover:text-white transition flex items-center justify-center"
+                  title="تكبير"
+                >
+                  <ZoomIn className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setModalZoom(prev => Math.max(prev - 0.5, 0.5))}
+                  className="p-2.5 bg-slate-900/80 hover:bg-slate-800 border border-white/10 rounded-xl text-slate-300 hover:text-white transition flex items-center justify-center"
+                  title="تصغير"
+                >
+                  <ZoomOut className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setModalZoom(1)}
+                  className="px-3.5 py-2.5 bg-slate-900/80 hover:bg-slate-800 border border-white/10 rounded-xl text-slate-300 hover:text-white transition text-xs font-bold"
+                  title="إعادة التعيين"
+                >
+                  100%
+                </button>
+                <a 
+                  href={imagePreview} 
+                  download="image-attachment.png"
+                  className="px-4 py-2.5 bg-teal-500 hover:bg-teal-600 rounded-xl text-white transition flex items-center gap-1.5 text-xs font-bold shadow-md"
+                  title="تحميل الصورة"
+                >
+                  <Download className="w-4 h-4" />
+                  <span className="hidden sm:inline">تحميل</span>
+                </a>
+              </div>
+
+              {/* Right: Close button */}
+              <button 
+                onClick={() => {
+                  setImagePreview(null);
+                  setModalZoom(1);
+                }}
+                className="p-2.5 bg-slate-900/80 hover:bg-rose-600 border border-white/10 rounded-full text-slate-300 hover:text-white transition"
+                title="إغلاق"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={!inputText.trim()}
-              className="p-2.5 bg-teal-500 hover:bg-teal-600 disabled:opacity-30 disabled:hover:bg-teal-500 text-white rounded-xl transition shadow-md flex-shrink-0 flex items-center justify-center"
-              title="إرسال"
-            >
-              <Send className="w-5 h-5 transform rotate-180" />
-            </button>
-          </form>
+            {/* Scrollable container for zoomed image */}
+            <div className="w-full max-w-5xl max-h-[80vh] flex items-center justify-center overflow-auto p-4 select-none">
+              <motion.img 
+                key={imagePreview}
+                initial={{ scale: 0.95, y: 15, opacity: 0 }}
+                animate={{ 
+                  scale: modalZoom, 
+                  y: 0, 
+                  opacity: 1,
+                  transition: { type: 'spring', stiffness: 300, damping: 25 }
+                }}
+                exit={{ scale: 0.9, opacity: 0 }}
+                src={imagePreview} 
+                alt="Expanded Attachment" 
+                className="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl transition-transform duration-200 cursor-zoom-in"
+                style={{ transformOrigin: 'center center' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  // Double click to toggle zoom between 100% and 200%
+                  if (modalZoom === 1) {
+                    setModalZoom(2);
+                  } else {
+                    setModalZoom(1);
+                  }
+                }}
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          </motion.div>
         )}
-      </div>
+      </AnimatePresence>
 
-      {/* Image Preview Overlay Modal */}
-      {imagePreview && (
-        <div className="fixed inset-0 bg-black/95 flex flex-col items-center justify-center z-50 p-4 animate-fade-in">
-          <button 
-            onClick={() => setImagePreview(null)}
-            className="absolute top-4 right-4 p-2 bg-slate-900 hover:bg-slate-800 rounded-full text-slate-400 hover:text-white transition"
+      {/* Message Options Modal (Copy / Cut / Delete) */}
+      {activeMenuMessage && (
+        <div 
+          className="fixed inset-0 bg-black/80 backdrop-blur-md z-[9999] flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => setActiveMenuMessage(null)}
+          dir="rtl"
+        >
+          <div 
+            className="bg-slate-900 border border-white/10 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl p-6 space-y-4 animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X className="w-6 h-6" />
-          </button>
-          <img 
-            src={imagePreview} 
-            alt="Expanded Attachment" 
-            className="max-w-full max-h-[85vh] object-contain rounded-xl shadow-2xl"
-            referrerPolicy="no-referrer"
-          />
-          <div className="mt-4 flex gap-3">
-            <a 
-              href={imagePreview} 
-              download="image-attachment.png"
-              className="px-6 py-2 bg-teal-500 hover:bg-teal-600 text-white rounded-xl transition text-sm font-semibold flex items-center gap-1.5"
-            >
-              <Download className="w-4 h-4" />
-              <span>تحميل الصورة كاملة</span>
-            </a>
+            {/* Header */}
+            <div className="flex justify-between items-center pb-2 border-b border-white/10">
+              <h3 className="font-bold text-white text-base">خيارات الرسالة</h3>
+              <button 
+                onClick={() => setActiveMenuMessage(null)}
+                className="p-1.5 hover:bg-white/5 rounded-lg text-white/50 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Emoji Reactions Row */}
+            <div className="space-y-2">
+              <span className="text-[10px] font-semibold text-white/50 block px-1">تفاعل مع الرسالة:</span>
+              <div className="flex justify-between items-center bg-white/5 border border-white/10 rounded-2xl p-2.5">
+                {['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👏'].map((emoji) => {
+                  const reactionsObj = getMessageReactions(activeMenuMessage);
+                  const users = reactionsObj[emoji];
+                  const hasReacted = users && users.includes(currentUser || '');
+
+                  return (
+                    <button
+                      key={emoji}
+                      onClick={() => {
+                        handleToggleReaction(activeMenuMessage, emoji);
+                        setActiveMenuMessage(null);
+                      }}
+                      className={`text-2xl p-1 rounded-xl transition duration-200 hover:scale-125 active:scale-95 cursor-pointer flex items-center justify-center ${
+                        hasReacted 
+                          ? 'bg-teal-500/20 ring-1 ring-teal-500/50 scale-110' 
+                          : 'hover:bg-white/10'
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Message Preview bubble */}
+            <div className="p-3 bg-white/5 border border-white/5 rounded-2xl space-y-1">
+              <span className="text-[10px] font-bold text-teal-400">
+                {activeMenuMessage.sender_id === currentUser ? 'أنت' : activeMenuMessage.sender_id}
+              </span>
+              <p className="text-xs text-white/70 line-clamp-3 leading-relaxed break-words">
+                {activeMenuMessage.text && !activeMenuMessage.text.startsWith('SDP_') && !activeMenuMessage.text.startsWith('ICE_') ? (
+                  activeMenuMessage.text.startsWith('CONTACT:') ? '👤 جهة اتصال مشتركة' :
+                  activeMenuMessage.text.startsWith('LOCATION:') || activeMenuMessage.text.startsWith('LIVE_LOCATION:') ? '📍 موقع جغرافي مشترك' :
+                  activeMenuMessage.text.startsWith('CALL_') ? '📞 سجل مكالمة صوتية' :
+                  activeMenuMessage.text
+                ) : activeMenuMessage.voice_url ? (
+                  '🎤 رسالة صوتية مسجلة'
+                ) : activeMenuMessage.file_url ? (
+                  `📁 ملف مشترك: ${activeMenuMessage.file_name || 'مستند'}`
+                ) : (
+                  'رسالة فارغة أو مشفرة'
+                )}
+              </p>
+            </div>
+
+            {/* Actions list */}
+            <div className="space-y-2">
+              {/* 1. Copy Button */}
+              <button
+                onClick={() => handleCopyMessage(activeMenuMessage)}
+                className="w-full p-3 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-sm font-bold text-right text-teal-300 transition flex items-center justify-between group cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Copy className="w-4 h-4 text-teal-400 group-hover:scale-110 transition" />
+                  <span>نسخ المحتوى</span>
+                </span>
+                <span className="text-[10px] font-medium text-white/30 group-hover:text-teal-400/50 transition">Copy</span>
+              </button>
+
+              {/* 2. Cut Button */}
+              <button
+                onClick={() => handleCutMessage(activeMenuMessage)}
+                className="w-full p-3 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-sm font-bold text-right text-amber-300 transition flex items-center justify-between group cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Scissors className="w-4 h-4 text-amber-400 group-hover:scale-110 transition" />
+                  <span>قص الرسالة</span>
+                </span>
+                <span className="text-[10px] font-medium text-white/30 group-hover:text-amber-400/50 transition">Cut & Delete</span>
+              </button>
+
+              {/* 3. Forward Button */}
+              <button
+                onClick={() => {
+                  setForwardMessages([activeMenuMessage]);
+                  setIsForwardModalOpen(true);
+                  setActiveMenuMessage(null);
+                }}
+                className="w-full p-3 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-sm font-bold text-right text-emerald-300 transition flex items-center justify-between group cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Send className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition transform rotate-180" />
+                  <span>إعادة توجيه الرسالة</span>
+                </span>
+                <span className="text-[10px] font-medium text-white/30 group-hover:text-emerald-400/50 transition">Forward</span>
+              </button>
+
+              {/* 4. Select Button */}
+              <button
+                onClick={() => {
+                  setIsSelectMode(true);
+                  setSelectedMessageIds([activeMenuMessage.id]);
+                  setActiveMenuMessage(null);
+                }}
+                className="w-full p-3 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-sm font-bold text-right text-sky-300 transition flex items-center justify-between group cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <CheckCheck className="w-4 h-4 text-sky-400 group-hover:scale-110 transition" />
+                  <span>تحديد متعدد للرسائل</span>
+                </span>
+                <span className="text-[10px] font-medium text-white/30 group-hover:text-sky-400/50 transition">Select Multiple</span>
+              </button>
+
+              {/* 5. Delete Button */}
+              <button
+                onClick={() => handleDeleteMessageAction(activeMenuMessage)}
+                className="w-full p-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 rounded-xl text-sm font-bold text-right text-rose-300 transition flex items-center justify-between group cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Trash2 className="w-4 h-4 text-rose-400 group-hover:scale-110 transition" />
+                  <span>مسح وحذف الرسالة</span>
+                </span>
+                <span className="text-[10px] font-medium text-white/30 group-hover:text-rose-400/50 transition">Delete</span>
+              </button>
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Copy/Action success Toast */}
+      {showCopySuccess && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 bg-teal-500 text-white px-5 py-3 rounded-full shadow-2xl flex items-center gap-2.5 z-[10000] text-xs font-bold animate-bounce" dir="rtl">
+          <CheckCheck className="w-4 h-4 text-white animate-pulse" />
+          <span>تم النسخ إلى الحافظة بنجاح! 📋</span>
+        </div>
+      )}
+
+      {/* Dynamic Toast Alerts */}
+      {toastMessage && (
+        <div className={`fixed bottom-24 left-1/2 -translate-x-1/2 px-5 py-3 rounded-full shadow-2xl flex items-center gap-2.5 z-[10000] text-xs font-bold animate-bounce text-white ${
+          toastType === 'error' ? 'bg-rose-600' : toastType === 'warning' ? 'bg-amber-500' : 'bg-teal-500'
+        }`} dir="rtl">
+          <span>{toastMessage}</span>
         </div>
       )}
 
@@ -517,7 +2211,7 @@ export default function ChatRoom({
             <div className="flex justify-between items-center pb-2 border-b border-white/10">
               <h3 className="font-bold text-white text-base flex items-center gap-2">
                 <Users className="w-5 h-5 text-teal-400" />
-                <span>{activeChatId.startsWith('group_') ? 'إضافة أعضاء للمجموعة' : 'إنشاء مجموعة جديدة'}</span>
+                <span>{activeChatId.startsWith('group_') ? 'إضافة أعضاء للمحادثة المشتركة' : 'تحويل لمحادثة مشتركة (إضافة طرف ثالث)'}</span>
               </h3>
               <button 
                 onClick={() => {
@@ -533,7 +2227,7 @@ export default function ChatRoom({
 
             {!activeChatId.startsWith('group_') && (
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-white/70 block text-right">اسم المجموعة</label>
+                <label className="text-xs font-semibold text-white/70 block text-right">اسم المحادثة المشتركة الجديدة</label>
                 <input
                   type="text"
                   value={groupInputName}
@@ -546,7 +2240,7 @@ export default function ChatRoom({
 
             <div className="space-y-2">
               <label className="text-xs font-semibold text-white/70 block text-right">
-                {activeChatId.startsWith('group_') ? 'اختر الأعضاء الجدد للإضافة:' : 'اختر الأعضاء للإضافة للمجموعة:'}
+                {activeChatId.startsWith('group_') ? 'اختر الأشخاص لضمهم للمحادثة:' : 'اختر جهات الاتصال المراد إضافتهم كأطراف في المحادثة:'}
               </label>
               
               <div className="bg-slate-950 border border-slate-800 rounded-xl max-h-48 overflow-y-auto p-2 space-y-1">
@@ -583,7 +2277,7 @@ export default function ChatRoom({
                         className="w-7 h-7 rounded-lg object-cover"
                       />
                       <span className="text-xs text-white/90">{u.username}</span>
-                      {u.status === 'online' && (
+                      {isUserOnline(u) && (
                         <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse mr-auto" />
                       )}
                     </label>
@@ -627,6 +2321,330 @@ export default function ChatRoom({
         </div>
       )}
 
+      {/* Fallback Contact Picker Modal */}
+      {showContactModal && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center z-50 p-4" dir="rtl">
+          <div className="bg-slate-900 border border-white/10 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-6 space-y-4">
+            <div className="flex justify-between items-center pb-2 border-b border-white/10">
+              <h3 className="font-bold text-white text-base flex items-center gap-2">
+                <Contact className="w-5 h-5 text-teal-400" />
+                <span>مشاركة جهة اتصال</span>
+              </h3>
+              <button 
+                onClick={() => setShowContactModal(false)}
+                className="text-white/50 hover:text-white p-1 hover:bg-white/10 rounded-lg transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-right">
+              {/* Option A: Select from active app users list */}
+              {usersList && usersList.length > 0 && (
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-white/50 block">اختر مستخدم من التطبيق:</label>
+                  <select
+                    value={selectedContactUser}
+                    onChange={(e) => {
+                      setSelectedContactUser(e.target.value);
+                      const matched = usersList.find(u => u.username === e.target.value);
+                      if (matched) {
+                        setContactName(matched.username);
+                        setContactPhone((matched as any).phone || '');
+                      }
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 rounded-xl py-2 px-3 focus:outline-none focus:border-teal-500 text-xs"
+                  >
+                    <option value="">-- اختر مستخدم --</option>
+                    {usersList.map((u) => (
+                      <option key={u.username} value={u.username}>
+                        {u.username} ({isUserOnline(u) ? 'نشط' : 'غير متصل'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Option B: Custom form */}
+              <div className="space-y-3">
+                <div className="text-xs font-bold text-teal-400 text-center py-1">أو كتابة بيانات مخصصة</div>
+                
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-white/50 block">الاسم كامل:</label>
+                  <input
+                    type="text"
+                    value={contactName}
+                    onChange={(e) => setContactName(e.target.value)}
+                    placeholder="اسم جهة الاتصال..."
+                    className="w-full bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 rounded-xl py-2.5 px-4 focus:outline-none focus:border-teal-500 text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-white/50 block">رقم الهاتف:</label>
+                  <input
+                    type="text"
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="مثال: +20123456789"
+                    className="w-full bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 rounded-xl py-2.5 px-4 focus:outline-none focus:border-teal-500 text-xs font-sans"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-4 border-t border-white/10">
+              <button
+                onClick={handleSendCustomContact}
+                className="flex-1 py-2 rounded-xl text-xs font-bold bg-teal-500 hover:bg-teal-600 text-white transition cursor-pointer"
+              >
+                إرسال جهة الاتصال
+              </button>
+              <button
+                onClick={() => setShowContactModal(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-white/80 transition cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Forward Recipients Modal */}
+      {isForwardModalOpen && (
+        <div 
+          className="fixed inset-0 bg-black/80 backdrop-blur-md z-[10000] flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => {
+            setIsForwardModalOpen(false);
+            setForwardMessages([]);
+            setForwardedRecipientsStatus({});
+          }}
+          dir="rtl"
+        >
+          <div 
+            className="bg-slate-900 border border-white/10 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-6 flex flex-col max-h-[85vh] space-y-4 animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex justify-between items-center pb-2 border-b border-white/10 shrink-0">
+              <div className="text-right">
+                <h3 className="font-bold text-white text-base">إعادة توجيه الرسائل</h3>
+                <p className="text-[10px] text-white/50">تحديد جهات الاتصال أو المجموعات لإرسال الرسائل إليها</p>
+              </div>
+              <button 
+                onClick={() => {
+                  setIsForwardModalOpen(false);
+                  setForwardMessages([]);
+                  setForwardedRecipientsStatus({});
+                }}
+                className="p-1.5 hover:bg-white/5 rounded-lg text-white/50 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Recipient Search Input */}
+            <div className="relative shrink-0">
+              <input
+                type="text"
+                placeholder="بحث عن شخص أو مجموعة..."
+                value={forwardSearchQuery}
+                onChange={(e) => setForwardSearchQuery(e.target.value)}
+                className="w-full pl-3 pr-10 py-2.5 bg-white/5 border border-white/10 rounded-xl text-xs text-white placeholder-white/40 focus:outline-none focus:border-teal-500/50 focus:ring-1 focus:ring-teal-500/30 transition-all font-sans text-right"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 text-xs">🔍</span>
+            </div>
+
+            {/* Recipients List Container */}
+            <div className="overflow-y-auto grow space-y-2 pr-1 scrollbar-thin max-h-[50vh]">
+              {/* Groups Section */}
+              {groupsList && groupsList.length > 0 && (
+                <div className="space-y-1">
+                  <span className="text-[9px] font-bold text-white/40 uppercase block px-2">المجموعات المشتركة</span>
+                  {groupsList
+                    .filter((grp) => grp.name.toLowerCase().includes(forwardSearchQuery.toLowerCase()))
+                    .map((grp) => {
+                      const isSent = forwardedRecipientsStatus[grp.id] === 'success';
+                      const isLoading = forwardedRecipientsStatus[grp.id] === 'loading';
+
+                      return (
+                        <div 
+                          key={grp.id}
+                          className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-2xl flex items-center justify-between transition-all"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-teal-500/10 border border-teal-500/25 flex items-center justify-center shrink-0">
+                              <Users className="w-4 h-4 text-teal-300" />
+                            </div>
+                            <div className="text-right leading-tight min-w-0">
+                              <h5 className="text-xs font-bold text-white truncate">{grp.name}</h5>
+                              <p className="text-[9px] text-white/50 truncate mt-0.5">مجموعة</p>
+                            </div>
+                          </div>
+
+                          <button
+                            onClick={() => handleExecuteForward(grp.id)}
+                            disabled={isSent || isLoading}
+                            className={`px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all duration-200 cursor-pointer ${
+                              isSent
+                                ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                                : isLoading
+                                ? 'bg-teal-500/20 text-teal-400 border border-teal-500/30 animate-pulse'
+                                : 'bg-teal-500 hover:bg-teal-600 text-white shadow'
+                            }`}
+                          >
+                            {isSent ? 'تم التوجيه ✓' : isLoading ? 'جاري الإرسال...' : 'توجيه'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+
+              {/* Contacts Section */}
+              <div className="space-y-1 pt-1">
+                <span className="text-[9px] font-bold text-white/40 uppercase block px-2">الأعضاء والجهات المسجلة</span>
+                {usersList
+                  ?.filter((user) => {
+                    const isNotMe = user.username !== currentUser;
+                    const matchesQuery = user.username.toLowerCase().includes(forwardSearchQuery.toLowerCase());
+                    const isApproved = user.is_approved !== false || user.username === 'hany';
+                    return isNotMe && matchesQuery && isApproved;
+                  })
+                  .map((user) => {
+                    const isSent = forwardedRecipientsStatus[user.username] === 'success';
+                    const isLoading = forwardedRecipientsStatus[user.username] === 'loading';
+
+                    return (
+                      <div 
+                        key={user.username}
+                        className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-2xl flex items-center justify-between transition-all"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {user.avatar_url ? (
+                            <img
+                              src={user.avatar_url}
+                              alt={user.username}
+                              className="w-9 h-9 rounded-xl object-cover shrink-0 border border-white/10"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center shrink-0">
+                              <User className="w-4 h-4 text-teal-300" />
+                            </div>
+                          )}
+                          <div className="text-right leading-tight min-w-0">
+                            <h5 className="text-xs font-bold text-white truncate">@{user.username}</h5>
+                            <p className="text-[9px] text-white/50 truncate mt-0.5">
+                              {isUserOnline(user) ? '🟢 متصل الآن' : 'غير متصل'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleExecuteForward(user.username)}
+                          disabled={isSent || isLoading}
+                          className={`px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all duration-200 cursor-pointer ${
+                            isSent
+                              ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                              : isLoading
+                              ? 'bg-teal-500/20 text-teal-400 border border-teal-500/30 animate-pulse'
+                              : 'bg-teal-500 hover:bg-teal-600 text-white shadow'
+                            }`}
+                        >
+                          {isSent ? 'تم التوجيه ✓' : isLoading ? 'جاري الإرسال...' : 'توجيه'}
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="pt-2 border-t border-white/10 shrink-0 text-center">
+              <button
+                onClick={() => {
+                  setIsForwardModalOpen(false);
+                  setForwardMessages([]);
+                  setIsSelectMode(false);
+                  setSelectedMessageIds([]);
+                  setForwardedRecipientsStatus({});
+                }}
+                className="w-full py-2.5 bg-white/5 hover:bg-white/10 active:scale-95 text-white rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer"
+              >
+                إغلاق والعودة للمحادثة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirm && (
+        <div 
+          className="fixed inset-0 bg-black/80 backdrop-blur-md z-[10001] flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => setShowDeleteConfirm(false)}
+          dir="rtl"
+        >
+          <div 
+            className="bg-slate-900 border border-white/10 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl p-6 space-y-4 animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-center space-y-2">
+              <div className="w-12 h-12 rounded-full bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-500 mx-auto">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-white text-base">تأكيد حذف الرسائل</h3>
+              <p className="text-xs text-white/60 leading-relaxed">
+                هل أنت متأكد من رغبتك في حذف {selectedMessageIds.length} من الرسائل المحددة؟ لا يمكن التراجع عن هذا الإجراء بعد تنفيذه.
+              </p>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={async () => {
+                  setShowDeleteConfirm(false);
+                  setToastMessage('جاري حذف الرسائل...');
+                  setToastType('info');
+                  
+                  try {
+                    for (const id of selectedMessageIds) {
+                      await onDeleteMessage(id);
+                    }
+                    
+                    setToastMessage('تم حذف الرسائل المحددة بنجاح!');
+                    setToastType('success');
+                    setTimeout(() => setToastMessage(null), 3000);
+                  } catch (err) {
+                    console.error('Error deleting messages:', err);
+                    setToastMessage('فشل حذف بعض الرسائل.');
+                    setToastType('error');
+                    setTimeout(() => setToastMessage(null), 3000);
+                  } finally {
+                    setIsSelectMode(false);
+                    setSelectedMessageIds([]);
+                  }
+                }}
+                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                تأكيد الحذف
+              </button>
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
+                  themeMode === 'light'
+                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    : 'bg-white/5 border-white/10 text-white/90 hover:bg-white/10'
+                }`}
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
@@ -639,6 +2657,8 @@ function CustomVoicePlayer({ voiceUrl, isMe }: { voiceUrl: string; isMe: boolean
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    if (!voiceUrl) return;
+
     const audio = new Audio(voiceUrl);
     audioRef.current = audio;
 
@@ -655,9 +2675,14 @@ function CustomVoicePlayer({ voiceUrl, isMe }: { voiceUrl: string; isMe: boolean
       setCurrentTime(0);
     };
 
+    const onError = (e: any) => {
+      console.warn('Audio playback source failed to load gracefully:', voiceUrl, e);
+    };
+
     audio.addEventListener('loadedmetadata', onLoadedMetadata);
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
+    audio.addEventListener('error', onError);
 
     // Some browsers block loading audio metadata if not interacted. We can estimate duration if not loaded
     if (audio.readyState >= 1) {
@@ -669,6 +2694,7 @@ function CustomVoicePlayer({ voiceUrl, isMe }: { voiceUrl: string; isMe: boolean
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('error', onError);
     };
   }, [voiceUrl]);
 

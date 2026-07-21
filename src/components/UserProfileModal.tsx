@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { Camera, Check, User, Save, X, Image as ImageIcon } from 'lucide-react';
+import { Camera, Check, User, Save, X, Smile } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 interface UserProfileModalProps {
   currentUsername: string;
   currentAvatarUrl: string | null;
+  currentCustomStatus: string | null;
   onClose: () => void;
-  onUpdate: (newAvatarUrl: string) => void;
+  onUpdate: (newAvatarUrl: string, newCustomStatus: string | null) => void;
 }
 
 // Preset luxury avatars that are immediately available
@@ -21,13 +22,25 @@ const AVATAR_PRESETS = [
   'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
 ];
 
+const STATUS_PRESETS = [
+  { text: 'في اجتماع 📱' },
+  { text: 'مشغول 🔴' },
+  { text: 'متاح للدردشة 💬' },
+  { text: 'في الطريق 🚗' },
+  { text: 'في العمل 🏫' },
+  { text: 'نائم 🛌' },
+  { text: 'استراحة قهوة ☕' },
+];
+
 export default function UserProfileModal({
   currentUsername,
   currentAvatarUrl,
+  currentCustomStatus,
   onClose,
   onUpdate,
 }: UserProfileModalProps) {
   const [selectedAvatar, setSelectedAvatar] = useState<string>(currentAvatarUrl || AVATAR_PRESETS[0]);
+  const [customStatus, setCustomStatus] = useState<string>(currentCustomStatus || '');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -83,14 +96,26 @@ export default function UserProfileModal({
     setErrorMsg(null);
 
     try {
+      // Update avatar_url, custom_status, and last_seen in database
       const { error } = await supabase
         .from('fastsend_profiles')
-        .update({ avatar_url: selectedAvatar, last_seen: new Date().toISOString() })
+        .update({ 
+          avatar_url: selectedAvatar, 
+          custom_status: customStatus.trim() || null,
+          last_seen: new Date().toISOString() 
+        })
         .eq('username', currentUsername);
 
       if (error) throw error;
 
-      onUpdate(selectedAvatar);
+      // Save custom status to localStorage so it works locally without database schema constraints
+      if (customStatus.trim()) {
+        localStorage.setItem(`fastsend_custom_status_${currentUsername}`, customStatus.trim());
+      } else {
+        localStorage.removeItem(`fastsend_custom_status_${currentUsername}`);
+      }
+
+      onUpdate(selectedAvatar, customStatus.trim() || null);
       onClose();
     } catch (err: any) {
       console.error('Error saving profile:', err);
@@ -102,13 +127,13 @@ export default function UserProfileModal({
 
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-md flex items-center justify-center z-50 p-4">
-      <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl relative" dir="rtl">
+      <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative" dir="rtl">
         
         {/* Header */}
-        <div className="flex justify-between items-center px-6 py-4 border-b border-white/10">
+        <div className="flex justify-between items-center px-6 py-4 border-b border-white/10 shrink-0">
           <h2 className="text-lg font-bold text-white flex items-center gap-2">
             <Camera className="w-5 h-5 text-white" />
-            <span>تعديل الملف الشخصي</span>
+            <span>تعديل الملف الشخصي والحالة</span>
           </h2>
           <button
             onClick={onClose}
@@ -119,7 +144,7 @@ export default function UserProfileModal({
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-6">
+        <div className="p-6 space-y-5 overflow-y-auto flex-1">
           {errorMsg && (
             <div className="bg-red-500/20 border border-red-500/30 text-red-200 p-3 rounded-xl text-xs text-center">
               {errorMsg}
@@ -159,9 +184,54 @@ export default function UserProfileModal({
             </div>
           </div>
 
+          {/* Custom Status Input */}
+          <div className="space-y-2 text-right">
+            <label className="text-xs font-semibold text-white/70 flex items-center gap-1.5">
+              <Smile className="w-4 h-4 text-teal-300" />
+              <span>الحالة النصية الخاصة بك (Custom Status)</span>
+            </label>
+            <div className="relative">
+              <input
+                type="text"
+                value={customStatus}
+                onChange={(e) => setCustomStatus(e.target.value)}
+                placeholder="مثال: في اجتماع، مشغول، إلخ..."
+                maxLength={40}
+                className="w-full bg-white/5 border border-white/10 text-white placeholder-white/45 rounded-xl py-2.5 px-3 pl-12 text-xs text-right focus:outline-none focus:border-white/25"
+              />
+              {customStatus && (
+                <button
+                  type="button"
+                  onClick={() => setCustomStatus('')}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white/80 transition text-[10px] cursor-pointer bg-white/10 px-1.5 py-0.5 rounded"
+                >
+                  مسح
+                </button>
+              )}
+            </div>
+
+            {/* Presets Grid */}
+            <div className="flex flex-wrap gap-1.5 pt-1 justify-start" dir="rtl">
+              {STATUS_PRESETS.map((preset) => (
+                <button
+                  key={preset.text}
+                  type="button"
+                  onClick={() => setCustomStatus(preset.text)}
+                  className={`text-[10px] px-2.5 py-1 rounded-full border transition cursor-pointer ${
+                    customStatus === preset.text
+                      ? 'bg-teal-500/20 border-teal-400 text-teal-300'
+                      : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {preset.text}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Preset options */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-white/60 block">اختر من الرمزيات المميزة الجاهزة:</label>
+            <label className="text-xs font-semibold text-white/70 block text-right">اختر من الرمزيات المميزة الجاهزة:</label>
             <div className="grid grid-cols-4 gap-3">
               {AVATAR_PRESETS.map((preset, index) => (
                 <button
@@ -180,6 +250,12 @@ export default function UserProfileModal({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Developer Credits */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-3 text-center text-xs space-y-1" dir="rtl">
+            <span className="text-teal-300 font-extrabold block text-sm">إعداد المهندس هاني بيومي</span>
+            <span className="text-white/90 font-mono font-bold block tracking-wider text-sm">01276502639</span>
           </div>
 
           {/* Action buttons */}

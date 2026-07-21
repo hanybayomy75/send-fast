@@ -47,3 +47,176 @@
   background: rgba(20, 184, 166, 0.45);
 }
 
+/* 3D Effects for Subscribers/Participants */
+.perspective-container {
+  perspective: 1000px;
+}
+
+.subscriber-card-3d {
+  position: relative;
+  transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+}
+
+.subscriber-card-3d:hover {
+  transform: translateY(-4px) rotateX(4deg) rotateY(-4deg) scale(1.02);
+  box-shadow: 
+    0 12px 24px -10px rgba(0, 0, 0, 0.35),
+    0 4px 6px -2px rgba(20, 184, 166, 0.2),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.15);
+}
+
+.subscriber-card-3d:active {
+  transform: translateY(-1px) rotateX(1deg) rotateY(-1deg) scale(0.99);
+}
+
+/* 3D text styling for names */
+.text-3d-light {
+  text-shadow: 
+    0.5px 0.5px 0px rgba(0, 0, 0, 0.08),
+    1px 1px 0px rgba(0, 0, 0, 0.06),
+    1.5px 1.5px 1px rgba(0, 0, 0, 0.04);
+}
+
+.text-3d-dark {
+  text-shadow: 
+    0.5px 0.5px 0px rgba(255, 255, 255, 0.1),
+    1px 1px 0px rgba(0, 0, 0, 0.2),
+    1.5px 1.5px 2px rgba(0, 0, 0, 0.4);
+}
+
+/* 3D Floating Avatar effect */
+.avatar-3d {
+  transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-shadow: 
+    0 4px 8px -2px rgba(0, 0, 0, 0.15),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.subscriber-card-3d:hover .avatar-3d {
+  transform: translateZ(15px) scale(1.05);
+  box-shadow: 
+    0 8px 16px -4px rgba(0, 0, 0, 0.35),
+    0 0 0 2px rgba(20, 184, 166, 0.4);
+}
+
+/* 3D Custom Glowing Ring around online subscriber's names */
+.glowing-ring-3d {
+  position: relative;
+  z-index: 1;
+}
+
+.glowing-ring-3d::after {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, #14b8a6, #3b82f6, #a855f7);
+  z-index: -1;
+  opacity: 0.15;
+  transition: opacity 0.3s ease, filter 0.3s ease;
+  filter: blur(1.5px);
+}
+
+.subscriber-card-3d:hover .glowing-ring-3d::after {
+  opacity: 0.75;
+  filter: blur(3.5px);
+}
+
+/* Breathing glow animations for unread notifications matching the selected theme */
+@keyframes card-glow-teal {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(20, 184, 166, 0.25), inset 0 0 4px rgba(20, 184, 166, 0.1);
+    border-color: rgba(20, 184, 166, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(20, 184, 166, 0.65), inset 0 0 8px rgba(20, 184, 166, 0.25);
+    border-color: rgba(20, 184, 166, 0.7);
+  }
+}
+
+@keyframes card-glow-blue {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(59, 130, 246, 0.25), inset 0 0 4px rgba(59, 130, 246, 0.1);
+    border-color: rgba(59, 130, 246, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(59, 130, 246, 0.65), inset 0 0 8px rgba(59, 130, 246, 0.25);
+    border-color: rgba(59, 130, 246, 0.7);
+  }
+}
+
+@keyframes card-glow-purple {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(168, 85, 247, 0.25), inset 0 0 4px rgba(168, 85, 247, 0.1);
+    border-color: rgba(168, 85, 247, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(168, 85, 247, 0.65), inset 0 0 8px rgba(168, 85, 247, 0.25);
+    border-color: rgba(168, 85, 247, 0.7);
+  }
+}
+
+@keyframes card-glow-rose {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(244, 63, 94, 0.25), inset 0 0 4px rgba(244, 63, 94, 0.1);
+    border-color: rgba(244, 63, 94, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(244, 63, 94, 0.65), inset 0 0 8px rgba(244, 63, 94, 0.25);
+    border-color: rgba(244, 63, 94, 0.7);
+  }
+}
+
+@keyframes card-glow-emerald {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(16, 185, 129, 0.25), inset 0 0 4px rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(16, 185, 129, 0.65), inset 0 0 8px rgba(16, 185, 129, 0.25);
+    border-color: rgba(16, 185, 129, 0.7);
+  }
+}
+
+@keyframes card-glow-amber {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(245, 158, 11, 0.25), inset 0 0 4px rgba(245, 158, 11, 0.1);
+    border-color: rgba(245, 158, 11, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(245, 158, 11, 0.65), inset 0 0 8px rgba(245, 158, 11, 0.25);
+    border-color: rgba(245, 158, 11, 0.7);
+  }
+}
+
+.subscriber-glow-teal {
+  animation: card-glow-teal 2s infinite ease-in-out;
+}
+.subscriber-glow-blue {
+  animation: card-glow-blue 2s infinite ease-in-out;
+}
+.subscriber-glow-purple {
+  animation: card-glow-purple 2s infinite ease-in-out;
+}
+.subscriber-glow-rose {
+  animation: card-glow-rose 2s infinite ease-in-out;
+}
+.subscriber-glow-emerald {
+  animation: card-glow-emerald 2s infinite ease-in-out;
+}
+.subscriber-glow-amber {
+  animation: card-glow-amber 2s infinite ease-in-out;
+}
+
+/* Subtle premium pattern for the Light Mode background to avoid eye strain */
+.light-mode-eye-safe {
+  background-color: #f6f5f3 !important; /* Soft warm paper/ivory off-white */
+  background-image: 
+    radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 1px), 
+    radial-gradient(rgba(0, 0, 0, 0.02) 1px, transparent 1px) !important;
+  background-size: 24px 24px !important;
+  background-position: 0 0, 12px 12px !important;
+}
+

@@ -11,13 +11,27 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 export const SETUP_SQL_SCRIPT = `-- Fast Send App Setup Script
 -- Paste this script into your Supabase SQL Editor (https://supabase.com/dashboard/project/_/sql) and run it!
 
+-- MIGRATION NOTE: If you already have tables and do NOT want to lose your messages,
+-- just run these lines to add any missing columns (important for custom status, read receipts and typing indicator features!):
+-- ALTER TABLE fastsend_profiles ADD COLUMN IF NOT EXISTS is_approved BOOLEAN DEFAULT FALSE;
+-- ALTER TABLE fastsend_profiles ADD COLUMN IF NOT EXISTS email TEXT;
+-- ALTER TABLE fastsend_profiles ADD COLUMN IF NOT EXISTS custom_status TEXT;
+-- ALTER TABLE fastsend_profiles ADD COLUMN IF NOT EXISTS is_typing BOOLEAN DEFAULT FALSE;
+-- ALTER TABLE fastsend_messages ADD COLUMN IF NOT EXISTS is_read BOOLEAN DEFAULT FALSE;
+-- ALTER TABLE fastsend_messages ADD COLUMN IF NOT EXISTS reactions JSONB DEFAULT '{}'::jsonb;
+-- UPDATE fastsend_profiles SET is_approved = TRUE WHERE username = 'hany';
+
 -- 1. Create the Profiles Table
 CREATE TABLE IF NOT EXISTS fastsend_profiles (
   username TEXT PRIMARY KEY,
   password TEXT NOT NULL, -- Stored password (hash or clear for this lightweight app)
   avatar_url TEXT,
   status TEXT DEFAULT 'offline' CHECK (status IN ('online', 'offline')),
-  last_seen TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+  last_seen TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  is_approved BOOLEAN DEFAULT FALSE,
+  email TEXT,
+  custom_status TEXT,
+  is_typing BOOLEAN DEFAULT FALSE
 );
 
 -- 2. Create the Messages Table
@@ -30,6 +44,8 @@ CREATE TABLE IF NOT EXISTS fastsend_messages (
   file_name TEXT,
   file_type TEXT,
   voice_url TEXT,
+  is_read BOOLEAN DEFAULT FALSE,
+  reactions JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
@@ -130,7 +146,11 @@ CREATE TABLE fastsend_profiles (
   password TEXT NOT NULL,
   avatar_url TEXT,
   status TEXT DEFAULT 'offline' CHECK (status IN ('online', 'offline')),
-  last_seen TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+  last_seen TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  is_approved BOOLEAN DEFAULT FALSE,
+  email TEXT,
+  custom_status TEXT,
+  is_typing BOOLEAN DEFAULT FALSE
 );
 
 -- 3. Create the Groups Table Fresh
@@ -152,6 +172,8 @@ CREATE TABLE fastsend_messages (
   file_name TEXT,
   file_type TEXT,
   voice_url TEXT,
+  is_read BOOLEAN DEFAULT FALSE,
+  reactions JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 

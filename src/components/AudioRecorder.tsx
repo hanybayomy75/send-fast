@@ -1,17 +1,25 @@
 import { useState, useRef, useEffect } from 'react';
-import { Mic, Square, Trash2, Send, Play, Pause, RefreshCw } from 'lucide-react';
+import { Mic, Square, Trash2, Send, Play, Pause, RefreshCw, X } from 'lucide-react';
 
 interface AudioRecorderProps {
   onSendVoice: (audioBase64: string, durationSec: number) => void;
   onCancel: () => void;
+  onRecordingStateChange?: (recording: boolean) => void;
 }
 
-export default function AudioRecorder({ onSendVoice, onCancel }: AudioRecorderProps) {
+export default function AudioRecorder({ onSendVoice, onCancel, onRecordingStateChange }: AudioRecorderProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioBase64, setAudioBase64] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  // Propagate recording state to parent component
+  useEffect(() => {
+    if (onRecordingStateChange) {
+      onRecordingStateChange(isRecording);
+    }
+  }, [isRecording, onRecordingStateChange]);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -169,10 +177,11 @@ export default function AudioRecorder({ onSendVoice, onCancel }: AudioRecorderPr
           <div className="flex items-center gap-2">
             <button
               onClick={onCancel}
-              className="p-2 text-white/50 hover:text-red-300 hover:bg-white/10 rounded-xl transition cursor-pointer"
-              title="إلغاء"
+              className="px-2.5 py-1.5 text-[11px] text-white/70 hover:text-rose-400 bg-white/5 hover:bg-white/10 rounded-xl transition cursor-pointer flex items-center gap-1"
+              title="إلغاء والرجوع للكتابة"
             >
-              <Trash2 className="w-5 h-5" />
+              <X className="w-3.5 h-3.5" />
+              <span className="font-bold">إلغاء وتراجع</span>
             </button>
             <button
               onClick={handleStopRecording}
@@ -203,10 +212,11 @@ export default function AudioRecorder({ onSendVoice, onCancel }: AudioRecorderPr
           <div className="flex items-center gap-2">
             <button
               onClick={onCancel}
-              className="p-2 text-white/50 hover:text-red-300 hover:bg-white/10 rounded-xl transition cursor-pointer"
-              title="حذف"
+              className="px-2.5 py-1.5 text-[11px] text-white/70 hover:text-rose-400 bg-white/5 hover:bg-white/10 rounded-xl transition cursor-pointer flex items-center gap-1"
+              title="إلغاء والرجوع للكتابة"
             >
-              <Trash2 className="w-5 h-5" />
+              <X className="w-3.5 h-3.5" />
+              <span className="font-bold">إلغاء وتراجع</span>
             </button>
             <button
               onClick={handleReset}

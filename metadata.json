@@ -1,6 +1,6 @@
 {
-  "name": "Fast Send",
-  "description": "تطبيق تواصل سريع يتيح المحادثات النصية والصوتية ومشاركة الصور والملفات وتحديث حالة المتصلين مع قاعدة بيانات Supabase",
-  "requestFramePermissions": ["microphone"],
+  "name": "knock knock",
+  "description": "تطبيق knock knock للتواصل السريع والذكي يتيح المحادثات النصية والصوتية ومشاركة الصور والملفات وجهات الاتصال والمواقع المباشرة مع وضع مكالمات صوتية حية وحالة المتصلين",
+  "requestFramePermissions": ["microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
