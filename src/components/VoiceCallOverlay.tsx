@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ShieldAlert, Lock, Unlock, Smartphone } from 'lucide-react';
+import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ShieldAlert, Lock, Unlock, Smartphone, X } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { doc, getDoc, collection, addDoc, query, where, getDocs, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import { playCallRingtone, CallToneType } from '../lib/audio_synth';
@@ -761,7 +761,17 @@ export default function VoiceCallOverlay({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-start md:justify-center overflow-y-auto z-50 p-4 pt-8 pb-32 md:py-12 md:pb-36 font-sans text-white select-none" dir="rtl">
+    <div className="fixed inset-0 bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-start md:justify-center overflow-y-auto z-50 p-4 pt-8 pb-32 md:py-12 md:pb-36 font-sans text-white select-none relative" dir="rtl">
+      
+      {/* Top Close Button */}
+      <button
+        onClick={handleEndCall}
+        className="absolute top-4 left-4 z-50 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-rose-600 border border-white/10 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-lg"
+        title="إنهاء وإغلاق الشاشة"
+      >
+        <span>إغلاق</span>
+        <X className="w-4 h-4 stroke-[2.5]" />
+      </button>
       
       {/* Ambient Floating Glow */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-72 h-72 rounded-full bg-teal-500/10 blur-[100px] animate-pulse" />

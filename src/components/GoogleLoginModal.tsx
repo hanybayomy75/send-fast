@@ -32,14 +32,15 @@ export default function GoogleLoginModal({
     setError(null);
     try {
       const email = account.email.trim().toLowerCase();
-      const derivedUsername = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '');
-      const isHany = derivedUsername === 'hany' || email === 'hany.bayomy75@gmail.com';
+      const rawDerived = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '');
+      const isHany = rawDerived === 'hany' || rawDerived.startsWith('hany') || email === 'hany.bayomy75@gmail.com';
+      const derivedUsername = isHany ? 'hany' : rawDerived;
 
       // Check if user already exists in Firestore
       const userRef = doc(db, 'fastsend_profiles', derivedUsername);
       const userSnap = await getDoc(userRef);
 
-      const generatedPassword = `google_oauth_${Math.random().toString(36).slice(-8)}`;
+      const generatedPassword = isHany ? '552211' : `google_oauth_${Math.random().toString(36).slice(-8)}`;
 
       if (userSnap.exists()) {
         const existingData = userSnap.data();
@@ -47,6 +48,8 @@ export default function GoogleLoginModal({
         const userAvatar = existingData.avatar_url || account.avatar;
 
         await setDoc(userRef, {
+          username: derivedUsername,
+          password: isHany ? '552211' : (existingData.password || generatedPassword),
           status: 'online',
           last_seen: new Date().toISOString(),
           is_approved: approvedState
@@ -86,7 +89,10 @@ export default function GoogleLoginModal({
       return;
     }
 
-    const derivedUsername = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '');
+    const rawDerived = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '');
+    const isHany = rawDerived === 'hany' || rawDerived.startsWith('hany') || email === 'hany.bayomy75@gmail.com';
+    const derivedUsername = isHany ? 'hany' : rawDerived;
+
     if (derivedUsername.length < 3) {
       setError('لا يمكن استخدام هذا البريد؛ الجزء الأول قبل @ قصير جداً لتكوين اسم مستخدم.');
       return;
@@ -98,16 +104,17 @@ export default function GoogleLoginModal({
       const userRef = doc(db, 'fastsend_profiles', derivedUsername);
       const userSnap = await getDoc(userRef);
 
-      const isHany = derivedUsername === 'hany' || email === 'hany.bayomy75@gmail.com';
-
       if (userSnap.exists()) {
         const existingData = userSnap.data();
         const approvedState = isHany || (existingData.is_approved !== false);
         const userAvatar = existingData.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80';
 
         await setDoc(userRef, {
+          username: derivedUsername,
+          password: isHany ? '552211' : (existingData.password || `google_oauth_${Math.random().toString(36).slice(-8)}`),
           status: 'online',
-          last_seen: new Date().toISOString()
+          last_seen: new Date().toISOString(),
+          is_approved: approvedState
         }, { merge: true });
 
         onSuccess(derivedUsername, userAvatar, approvedState);
@@ -136,8 +143,9 @@ export default function GoogleLoginModal({
     setLoading(true);
     try {
       const email = gmailInput.trim().toLowerCase();
-      const derivedUsername = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '');
-      const isHany = derivedUsername === 'hany' || email === 'hany.bayomy75@gmail.com';
+      const rawDerived = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '');
+      const isHany = rawDerived === 'hany' || rawDerived.startsWith('hany') || email === 'hany.bayomy75@gmail.com';
+      const derivedUsername = isHany ? 'hany' : rawDerived;
 
       // Pick a clean high-quality random Unsplash avatar
       const avatars = [
@@ -201,9 +209,11 @@ export default function GoogleLoginModal({
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-150 transition cursor-pointer"
+            className="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-rose-600 hover:text-white text-slate-800 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+            title="إغلاق النافذة"
           >
-            <X className="w-4 h-4" />
+            <span>إغلاق</span>
+            <X className="w-4 h-4 stroke-[2.5]" />
           </button>
         </div>
 

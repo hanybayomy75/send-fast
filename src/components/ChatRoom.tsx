@@ -333,9 +333,8 @@ export default function ChatRoom({
     const isNativeSpeechSupported = 'speechSynthesis' in window && 
                                     typeof window.speechSynthesis.speak === 'function';
 
-    // If native speech synthesis is unsupported OR if no Arabic voice is installed locally in the browser,
-    // trigger online TTS fallback immediately and synchronously inside this user-click event.
-    if (!isNativeSpeechSupported || (hasArabic && !bestVoice)) {
+    // If native speech synthesis is unsupported on this browser, use online fallback
+    if (!isNativeSpeechSupported) {
       playOnlineTTS(clean, langCode, msgId);
       return;
     }
@@ -350,6 +349,8 @@ export default function ChatRoom({
       } else {
         utterance.lang = hasArabic ? 'ar-SA' : 'en-US';
       }
+      utterance.rate = 0.95; // Clear natural speech rate
+      utterance.pitch = 1.0;
 
       let nativeSpoke = false;
       let startTimeout: any = null;
@@ -389,7 +390,7 @@ export default function ChatRoom({
         }
       };
 
-      // Set safety timeout: if native speech synthesis doesn't trigger "onstart" within 400ms, fallback to online TTS
+      // Set safety timeout: if native speech synthesis doesn't trigger "onstart" within 2500ms, fallback to online TTS
       startTimeout = setTimeout(() => {
         if (!nativeSpoke) {
           console.warn('Native speech onstart timed out. Falling back to online TTS.');
@@ -401,7 +402,7 @@ export default function ChatRoom({
           }
           playOnlineTTS(clean, langCode, msgId);
         }
-      }, 400);
+      }, 2500);
 
       setCurrentlyReadingMessageId(msgId);
       window.speechSynthesis.speak(utterance);

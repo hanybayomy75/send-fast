@@ -157,11 +157,15 @@ export default function AdminPanelModal({
             )}
             <button
               onClick={onClose}
-              className={`p-2 rounded-xl transition cursor-pointer ${
-                themeMode === 'light' ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-white/10 text-white/70'
+              className={`px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 font-bold text-xs ${
+                themeMode === 'light' 
+                  ? 'bg-slate-200/80 hover:bg-rose-600 hover:text-white text-slate-800' 
+                  : 'bg-white/10 hover:bg-rose-600 hover:text-white text-white/90'
               }`}
+              title="إغلاق النافذة"
             >
-              <X className="w-4.5 h-4.5" />
+              <span>إغلاق</span>
+              <X className="w-4 h-4 stroke-[2.5]" />
             </button>
           </div>
         </div>
@@ -173,14 +177,18 @@ export default function AdminPanelModal({
           <div className={`p-4 rounded-2xl border ${
             themeMode === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-white/5 border-white/10'
           }`}>
-            <h4 className="text-xs font-bold text-teal-400 flex items-center gap-1.5 mb-3">
-              <UserPlus className="w-4 h-4 text-teal-300" />
+            <h4 className={`text-xs font-bold flex items-center gap-1.5 mb-3 ${
+              themeMode === 'light' ? 'text-teal-800 font-extrabold' : 'text-teal-400'
+            }`}>
+              <UserPlus className={`w-4 h-4 ${themeMode === 'light' ? 'text-teal-700' : 'text-teal-300'}`} />
               <span>إضافة عضو جديد وتفعيله مباشرة</span>
             </h4>
             
             <form onSubmit={handleAdminAddUser} className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="text-[10px] font-semibold opacity-70 block mb-1">اسم المستخدم</label>
+                <label className={`text-[10px] font-bold block mb-1 ${
+                  themeMode === 'light' ? 'text-slate-800' : 'opacity-70'
+                }`}>اسم المستخدم</label>
                 <div className="relative">
                   <input
                     type="text"
@@ -190,7 +198,7 @@ export default function AdminPanelModal({
                     onChange={(e) => setAdminNewUsername(e.target.value)}
                     className={`w-full text-xs py-2 px-3 pl-3 pr-8 rounded-xl focus:outline-none border font-mono ${
                       themeMode === 'light'
-                        ? 'bg-white border-slate-300 text-slate-800'
+                        ? 'bg-white border-slate-300 text-slate-900 font-bold'
                         : 'bg-slate-950/40 border-white/10 text-white'
                     }`}
                     dir="ltr"
@@ -200,7 +208,9 @@ export default function AdminPanelModal({
               </div>
 
               <div>
-                <label className="text-[10px] font-semibold opacity-70 block mb-1">كلمة المرور</label>
+                <label className={`text-[10px] font-bold block mb-1 ${
+                  themeMode === 'light' ? 'text-slate-800' : 'opacity-70'
+                }`}>كلمة المرور</label>
                 <div className="relative">
                   <input
                     type="password"
@@ -210,7 +220,7 @@ export default function AdminPanelModal({
                     onChange={(e) => setAdminNewPassword(e.target.value)}
                     className={`w-full text-xs py-2 px-3 pl-3 pr-8 rounded-xl focus:outline-none border font-mono ${
                       themeMode === 'light'
-                        ? 'bg-white border-slate-300 text-slate-800'
+                        ? 'bg-white border-slate-300 text-slate-900 font-bold'
                         : 'bg-slate-950/40 border-white/10 text-white'
                     }`}
                     dir="ltr"
@@ -233,7 +243,7 @@ export default function AdminPanelModal({
 
             {adminAddError && (
               <div className="space-y-2 mt-2">
-                <p className="text-[11px] text-red-400 flex items-center gap-1 leading-relaxed">
+                <p className="text-[11px] text-red-500 font-bold flex items-center gap-1 leading-relaxed">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>{adminAddError}</span>
                 </p>
@@ -249,7 +259,7 @@ export default function AdminPanelModal({
               </div>
             )}
             {adminAddSuccess && (
-              <p className="text-[11px] text-green-400 mt-2 flex items-center gap-1">
+              <p className="text-[11px] text-emerald-600 font-bold mt-2 flex items-center gap-1">
                 <Check className="w-3.5 h-3.5" />
                 <span>{adminAddSuccess}</span>
               </p>
@@ -258,14 +268,16 @@ export default function AdminPanelModal({
 
           {/* Section 2: Pending Approvals list */}
           <div>
-            <h4 className="text-xs font-bold text-amber-400 flex items-center gap-1.5 mb-3">
-              <AlertCircle className="w-4 h-4 text-amber-300" />
+            <h4 className={`text-xs font-bold flex items-center gap-1.5 mb-3 ${
+              themeMode === 'light' ? 'text-amber-800 font-extrabold' : 'text-amber-400'
+            }`}>
+              <AlertCircle className={`w-4 h-4 ${themeMode === 'light' ? 'text-amber-700' : 'text-amber-300'}`} />
               <span>طلبات تفعيل الحسابات المعلقة ({pendingUsers.length})</span>
             </h4>
 
             {pendingUsers.length === 0 ? (
-              <div className={`text-center py-6 rounded-2xl border text-xs opacity-60 ${
-                themeMode === 'light' ? 'bg-slate-50 border-slate-300' : 'bg-white/5 border-white/5'
+              <div className={`text-center py-6 rounded-2xl border text-xs font-medium ${
+                themeMode === 'light' ? 'bg-slate-50 border-slate-300 text-slate-700' : 'bg-white/5 border-white/5 opacity-60'
               }`}>
                 لا توجد طلبات انضمام أو تفعيل معلقة حالياً.
               </div>
@@ -275,19 +287,19 @@ export default function AdminPanelModal({
                   <div
                     key={user.username}
                     className={`p-3 rounded-2xl border flex items-center justify-between ${
-                      themeMode === 'light' ? 'bg-amber-50/50 border-amber-200 text-slate-800' : 'bg-amber-500/5 border-amber-500/20 text-white'
+                      themeMode === 'light' ? 'bg-amber-50/70 border-amber-300 text-slate-900' : 'bg-amber-500/5 border-amber-500/20 text-white'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <img
                         src={user.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80'}
                         alt={user.username}
-                        className="w-9 h-9 rounded-xl object-cover border border-amber-300/30"
+                        className="w-9 h-9 rounded-xl object-cover border border-amber-300/50"
                         referrerPolicy="no-referrer"
                       />
                       <div className="text-right leading-tight">
                         <h5 className="text-xs font-bold font-mono">@{user.username}</h5>
-                        <span className="text-[9px] opacity-75">سجل في: {new Date(user.last_seen).toLocaleDateString('ar-EG')}</span>
+                        <span className={`text-[9px] font-semibold ${themeMode === 'light' ? 'text-slate-700' : 'opacity-75'}`}>سجل في: {new Date(user.last_seen).toLocaleDateString('ar-EG')}</span>
                       </div>
                     </div>
 
@@ -318,8 +330,10 @@ export default function AdminPanelModal({
           {/* Section 3: Active Members list */}
           <div>
             <div className="flex justify-between items-center mb-3">
-              <h4 className="text-xs font-bold text-teal-400 flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-teal-300" />
+              <h4 className={`text-xs font-bold flex items-center gap-1.5 ${
+                themeMode === 'light' ? 'text-teal-800 font-extrabold' : 'text-teal-400'
+              }`}>
+                <Users className={`w-4 h-4 ${themeMode === 'light' ? 'text-teal-700' : 'text-teal-300'}`} />
                 <span>الأعضاء المفعّلون والنشطون ({approvedUsers.length})</span>
               </h4>
 
@@ -332,7 +346,7 @@ export default function AdminPanelModal({
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className={`w-full text-[10px] py-1 px-2 pl-6 pr-2 rounded-lg focus:outline-none border ${
                     themeMode === 'light'
-                      ? 'bg-slate-50 border-slate-200 text-slate-800'
+                      ? 'bg-white border-slate-300 text-slate-900 font-bold'
                       : 'bg-slate-950/40 border-white/10 text-white'
                   }`}
                 />
@@ -341,8 +355,8 @@ export default function AdminPanelModal({
             </div>
 
             {filteredApprovedUsers.length === 0 ? (
-              <div className={`text-center py-6 rounded-2xl border text-xs opacity-60 ${
-                themeMode === 'light' ? 'bg-slate-50 border-slate-300' : 'bg-white/5 border-white/5'
+              <div className={`text-center py-6 rounded-2xl border text-xs font-medium ${
+                themeMode === 'light' ? 'bg-slate-50 border-slate-300 text-slate-700' : 'bg-white/5 border-white/5 opacity-60'
               }`}>
                 لا يوجد أعضاء مفعّلون يطابقون بحثك.
               </div>
@@ -352,7 +366,7 @@ export default function AdminPanelModal({
                   <div
                     key={user.username}
                     className={`p-2.5 rounded-xl border flex items-center justify-between ${
-                      themeMode === 'light' ? 'bg-white border-slate-200' : 'bg-slate-950/20 border-white/5'
+                      themeMode === 'light' ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-950/20 border-white/5'
                     }`}
                   >
                     <div className="flex items-center gap-2">
@@ -364,7 +378,7 @@ export default function AdminPanelModal({
                       />
                       <div className="text-right leading-tight">
                         <h5 className="text-[11px] font-bold font-mono">@{user.username}</h5>
-                        <span className={`text-[8px] font-medium ${isUserOnline(user) ? 'text-green-400' : 'text-slate-400'}`}>
+                        <span className={`text-[8px] font-bold ${isUserOnline(user) ? (themeMode === 'light' ? 'text-emerald-700' : 'text-green-400') : (themeMode === 'light' ? 'text-slate-600' : 'text-slate-400')}`}>
                           {isUserOnline(user) ? '• متصل الآن' : '• غير متصل'}
                         </span>
                       </div>
@@ -373,7 +387,7 @@ export default function AdminPanelModal({
                     <button
                       onClick={() => handleRemoveUser(user.username)}
                       disabled={loadingAction !== null}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition cursor-pointer"
                       title="حذف العضو نهائياً"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

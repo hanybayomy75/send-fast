@@ -48,11 +48,13 @@ export default function AdminVerificationModal({
           </div>
           <button
             onClick={onClose}
-            className={`p-2 rounded-xl transition cursor-pointer ${
-              themeMode === 'light' ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-white/10 text-white/70'
+            className={`px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 font-bold text-xs ${
+              themeMode === 'light' ? 'bg-slate-200 hover:bg-rose-600 hover:text-white text-slate-800' : 'bg-white/10 hover:bg-rose-600 hover:text-white text-white/90'
             }`}
+            title="إغلاق النافذة"
           >
-            <X className="w-4.5 h-4.5" />
+            <span>إغلاق</span>
+            <X className="w-4 h-4 stroke-[2.5]" />
           </button>
         </div>
 

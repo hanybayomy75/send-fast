@@ -141,11 +141,15 @@ export default function UserProfileModal({
           </h2>
           <button
             onClick={onClose}
-            className={`transition rounded-full p-1.5 cursor-pointer ${
-              isLight ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-800' : 'text-white/60 hover:text-white bg-white/5 hover:bg-white/10'
+            className={`transition rounded-xl px-3 py-1.5 flex items-center gap-1.5 font-bold text-xs cursor-pointer ${
+              isLight 
+                ? 'text-slate-800 bg-slate-200 hover:bg-rose-600 hover:text-white' 
+                : 'text-white/90 bg-white/10 hover:bg-rose-600 hover:text-white'
             }`}
+            title="إغلاق النافذة"
           >
-            <X className="w-5 h-5" />
+            <span>إغلاق</span>
+            <X className="w-4 h-4 stroke-[2.5]" />
           </button>
         </div>
 
@@ -231,8 +235,8 @@ export default function UserProfileModal({
                   onClick={() => setCustomStatus(preset.text)}
                   className={`text-[10px] px-2.5 py-1 rounded-full border transition cursor-pointer ${
                     customStatus === preset.text
-                      ? 'bg-teal-500/20 border-teal-400 text-teal-300'
-                      : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
+                      ? isLight ? 'bg-teal-100 border-teal-500 text-teal-800 font-bold' : 'bg-teal-500/20 border-teal-400 text-teal-300'
+                      : isLight ? 'bg-slate-100 border-slate-300 text-slate-800 font-bold hover:bg-slate-200' : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   {preset.text}
@@ -243,19 +247,19 @@ export default function UserProfileModal({
 
           {/* Preset options */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-white/70 block text-right">اختر من الرمزيات المميزة الجاهزة:</label>
+            <label className={`text-xs font-bold block text-right ${isLight ? 'text-slate-800' : 'text-white/70'}`}>اختر من الرمزيات المميزة الجاهزة:</label>
             <div className="grid grid-cols-4 gap-3">
               {AVATAR_PRESETS.map((preset, index) => (
                 <button
                   key={index}
                   onClick={() => setSelectedAvatar(preset)}
                   className={`relative rounded-full overflow-hidden aspect-square border-2 transition hover:scale-105 cursor-pointer ${
-                    selectedAvatar === preset ? 'border-white/40 ring-2 ring-white/10 shadow-md' : 'border-white/10'
+                    selectedAvatar === preset ? (isLight ? 'border-teal-600 ring-2 ring-teal-500/30 shadow-md' : 'border-white/40 ring-2 ring-white/10 shadow-md') : (isLight ? 'border-slate-300' : 'border-white/10')
                   }`}
                 >
                   <img src={preset} alt={`Preset ${index}`} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                   {selectedAvatar === preset && (
-                    <div className="absolute inset-0 bg-white/10 flex items-center justify-center text-white backdrop-blur-[1px]">
+                    <div className="absolute inset-0 bg-black/20 flex items-center justify-center text-white backdrop-blur-[1px]">
                       <Check className="w-4 h-4 stroke-[3]" />
                     </div>
                   )}
@@ -265,24 +269,30 @@ export default function UserProfileModal({
           </div>
 
           {/* Developer Credits */}
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-3 text-center text-xs space-y-1" dir="rtl">
-            <span className="text-teal-300 font-extrabold block text-sm">إعداد المهندس هاني بيومي</span>
-            <span className="text-white/90 font-mono font-bold block tracking-wider text-sm">01276502639</span>
+          <div className={`border rounded-2xl p-3 text-center text-xs space-y-1 ${
+            isLight ? 'bg-slate-100 border-slate-300 text-slate-900' : 'bg-white/5 border border-white/10'
+          }`} dir="rtl">
+            <span className={`${isLight ? 'text-teal-800' : 'text-teal-300'} font-extrabold block text-sm`}>إعداد المهندس هاني بيومي</span>
+            <span className={`${isLight ? 'text-slate-900' : 'text-white/90'} font-mono font-bold block tracking-wider text-sm`}>01276502639</span>
           </div>
 
           {/* Action buttons */}
-          <div className="flex gap-3 pt-4 border-t border-white/10">
+          <div className={`flex gap-3 pt-4 border-t ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
             <button
               onClick={onClose}
               disabled={isSaving}
-              className="grow py-2.5 rounded-xl text-sm font-medium bg-transparent hover:bg-white/5 border border-white/5 hover:border-white/10 text-white/80 transition cursor-pointer"
+              className={`grow py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                isLight ? 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold' : 'bg-transparent hover:bg-white/5 border border-white/5 hover:border-white/10 text-white/80'
+              }`}
             >
               إلغاء
             </button>
             <button
               onClick={handleSave}
               disabled={isSaving}
-              className="grow py-2.5 rounded-xl text-sm font-medium bg-white/20 hover:bg-white/30 border border-white/15 text-white flex items-center justify-center gap-2 transition shadow-lg cursor-pointer disabled:opacity-50"
+              className={`grow py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition shadow-lg cursor-pointer disabled:opacity-50 ${
+                isLight ? 'bg-teal-600 hover:bg-teal-700 text-white' : 'bg-white/20 hover:bg-white/30 border border-white/15 text-white'
+              }`}
             >
               <Save className="w-4 h-4" />
               <span>{isSaving ? 'جاري الحفظ...' : 'حفظ التغييرات'}</span>

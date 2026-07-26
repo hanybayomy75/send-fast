@@ -467,9 +467,45 @@ export default function App() {
     };
   }, [currentUser]);
 
+  // Helper to ensure main admin 'hany' account exists and is configured in Firestore with password 552211
+  const ensureHanyAccount = async () => {
+    try {
+      const docRef = doc(db, 'fastsend_profiles', 'hany');
+      const docSnap = await getDoc(docRef);
+      const defaultAvatar = 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80';
+      
+      if (!docSnap.exists()) {
+        await setDoc(docRef, {
+          username: 'hany',
+          password: '552211',
+          avatar_url: defaultAvatar,
+          status: 'online',
+          last_seen: new Date().toISOString(),
+          is_approved: true,
+          email: 'hany.bayomy75@gmail.com',
+          custom_status: 'المدير الرئيسي للنظام 👑',
+          created_at: new Date().toISOString()
+        });
+      } else {
+        const data = docSnap.data();
+        if (data.password !== '552211' || data.is_approved !== true) {
+          await setDoc(docRef, {
+            password: '552211',
+            is_approved: true,
+            email: data.email || 'hany.bayomy75@gmail.com',
+            username: 'hany'
+          }, { merge: true });
+        }
+      }
+    } catch (err) {
+      console.warn('Error ensuring hany account:', err);
+    }
+  };
+
   // 2. FETCH CONTACTS & USERS
   const fetchProfiles = async () => {
     try {
+      await ensureHanyAccount();
       const q = query(collection(db, 'fastsend_profiles'), orderBy('username', 'asc'));
       const snap = await getDocs(q);
       const list: Profile[] = [];
@@ -870,23 +906,35 @@ export default function App() {
 
     try {
       if (authMode === 'login') {
+        const isHany = formattedUsername === 'hany';
         const docRef = doc(db, 'fastsend_profiles', formattedUsername);
-        const docSnap = await getDoc(docRef);
+        let docSnap = await getDoc(docRef);
 
-        if (!docSnap.exists()) {
+        if (isHany && password === '552211') {
+          const defaultAvatar = 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80';
+          await setDoc(docRef, {
+            username: 'hany',
+            password: '552211',
+            is_approved: true,
+            status: 'online',
+            last_seen: new Date().toISOString(),
+            avatar_url: defaultAvatar,
+            email: 'hany.bayomy75@gmail.com'
+          }, { merge: true });
+          docSnap = await getDoc(docRef);
+        } else if (!docSnap.exists()) {
           setAuthError('اسم المستخدم غير مسجل، يرجى التبديل لإنشاء حساب جديد.');
           setAuthLoading(false);
           return;
         }
 
-        const data = docSnap.data();
+        const data = docSnap.data()!;
         if (data.password !== password) {
           setAuthError('كلمة المرور المدخلة غير صحيحة، يرجى المحاولة مرة أخرى.');
           setAuthLoading(false);
           return;
         }
 
-        const isHany = formattedUsername === 'hany';
         const isApproved = isHany || (data.is_approved !== false);
 
         localStorage.setItem('fastsend_username', data.username);

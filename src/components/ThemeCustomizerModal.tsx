@@ -174,11 +174,15 @@ export default function ThemeCustomizerModal({
           </div>
           <button
             onClick={onClose}
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-              themeMode === 'light' ? 'hover:bg-slate-200 text-slate-500' : 'hover:bg-white/10 text-white/50 hover:text-white'
+            className={`px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 font-bold text-xs ${
+              themeMode === 'light' 
+                ? 'bg-slate-200/80 hover:bg-rose-600 hover:text-white text-slate-800' 
+                : 'bg-white/10 hover:bg-rose-600 hover:text-white text-white/90'
             }`}
+            title="إغلاق النافذة"
           >
-            <X className="w-5 h-5" />
+            <span>إغلاق</span>
+            <X className="w-4 h-4 stroke-[2.5]" />
           </button>
         </div>
 
@@ -188,7 +192,7 @@ export default function ThemeCustomizerModal({
           {/* Section 1: Day / Night mode */}
           <div className="space-y-3">
             <label className={`text-xs font-bold uppercase tracking-wider block ${
-              themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+              themeMode === 'light' ? 'text-slate-900 font-extrabold' : 'text-white/50'
             }`}>
               1. وضع المظهر العام (نهاري / ليلي)
             </label>
@@ -197,7 +201,7 @@ export default function ThemeCustomizerModal({
                 onClick={() => onThemeModeChange('light')}
                 className={`p-4 rounded-2xl border flex flex-col items-center gap-2 transition cursor-pointer ${
                   themeMode === 'light'
-                    ? `border-2 bg-slate-100/70 font-bold ${getActiveBorderColor()}`
+                    ? `border-2 bg-slate-100/90 font-bold text-slate-900 shadow-sm ${getActiveBorderColor()}`
                     : 'border-white/5 bg-white/5 hover:bg-white/10 text-white/70'
                 }`}
               >
@@ -210,10 +214,10 @@ export default function ThemeCustomizerModal({
                 className={`p-4 rounded-2xl border flex flex-col items-center gap-2 transition cursor-pointer ${
                   themeMode === 'dark'
                     ? `border-2 bg-slate-800 font-bold ${getActiveBorderColor()}`
-                    : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600'
+                    : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 font-semibold'
                 }`}
               >
-                <Moon className={`w-6 h-6 ${themeMode === 'dark' ? 'text-indigo-400' : 'text-slate-400'}`} />
+                <Moon className={`w-6 h-6 ${themeMode === 'dark' ? 'text-indigo-400' : 'text-slate-600'}`} />
                 <span className="text-xs">الوضع الليلي (Dark Mode)</span>
               </button>
             </div>
@@ -222,7 +226,7 @@ export default function ThemeCustomizerModal({
           {/* Section 2: Accent Color */}
           <div className="space-y-3">
             <label className={`text-xs font-bold uppercase tracking-wider block ${
-              themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+              themeMode === 'light' ? 'text-slate-900 font-extrabold' : 'text-white/50'
             }`}>
               2. اللون المميّز للتطبيق (Accent Color)
             </label>
@@ -235,8 +239,8 @@ export default function ThemeCustomizerModal({
                     onClick={() => onThemeColorChange(color.id)}
                     className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition text-center cursor-pointer ${
                       isSelected
-                        ? themeMode === 'light' ? 'bg-slate-100 border-slate-300' : 'bg-white/10 border-white/20'
-                        : 'border-transparent hover:bg-white/5'
+                        ? themeMode === 'light' ? 'bg-slate-200 border-slate-400 text-slate-900' : 'bg-white/10 border-white/20'
+                        : 'border-transparent hover:bg-white/5 text-slate-700'
                     }`}
                     title={color.name}
                   >
@@ -256,14 +260,14 @@ export default function ThemeCustomizerModal({
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <label className={`text-xs font-bold uppercase tracking-wider block ${
-                themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                themeMode === 'light' ? 'text-slate-900 font-extrabold' : 'text-white/50'
               }`}>
                 3. خلفية المحادثة والدردشات
               </label>
               {chatWallpaper && (
                 <button
                   onClick={() => onChatWallpaperChange('')}
-                  className="text-rose-500 hover:text-rose-600 flex items-center gap-1 text-[10px] font-bold"
+                  className="text-rose-600 hover:text-rose-700 flex items-center gap-1 text-[10px] font-bold"
                   title="إلغاء خلفية المحادثة"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -307,15 +311,15 @@ export default function ThemeCustomizerModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Upload local file */}
                 <div className="space-y-1.5">
-                  <span className={`text-[10px] font-semibold block ${
-                    themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                  <span className={`text-[10px] font-bold block ${
+                    themeMode === 'light' ? 'text-slate-800' : 'text-white/50'
                   }`}>
                     رفع صورة خلفية من جهازك:
                   </span>
-                  <label className={`w-full flex items-center justify-center gap-2 border-2 border-dashed rounded-xl py-2 px-3 hover:bg-white/5 cursor-pointer transition text-xs font-semibold ${
-                    themeMode === 'light' ? 'border-slate-300 hover:bg-slate-50' : 'border-white/10 hover:bg-white/5'
+                  <label className={`w-full flex items-center justify-center gap-2 border-2 border-dashed rounded-xl py-2 px-3 cursor-pointer transition text-xs font-bold ${
+                    themeMode === 'light' ? 'border-slate-300 hover:bg-slate-100 text-slate-800' : 'border-white/10 hover:bg-white/5 text-white/80'
                   }`}>
-                    <Upload className="w-4 h-4 text-slate-400" />
+                    <Upload className="w-4 h-4 text-slate-500" />
                     <span>اختر ملف صورة</span>
                     <input
                       type="file"
@@ -324,13 +328,13 @@ export default function ThemeCustomizerModal({
                       className="hidden"
                     />
                   </label>
-                  {uploadError && <p className="text-[10px] text-rose-500">{uploadError}</p>}
+                  {uploadError && <p className="text-[10px] text-rose-500 font-bold">{uploadError}</p>}
                 </div>
 
                 {/* Custom URL input */}
                 <div className="space-y-1.5">
-                  <span className={`text-[10px] font-semibold block ${
-                    themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                  <span className={`text-[10px] font-bold block ${
+                    themeMode === 'light' ? 'text-slate-800' : 'text-white/50'
                   }`}>
                     أو ضع رابط صورة مباشر:
                   </span>
@@ -342,7 +346,7 @@ export default function ThemeCustomizerModal({
                       onChange={(e) => setCustomUrl(e.target.value)}
                       className={`flex-1 rounded-xl py-2 px-3 text-[11px] font-mono focus:outline-none focus:ring-1 ${
                         themeMode === 'light'
-                          ? 'bg-slate-50 border border-slate-300 text-slate-800 focus:ring-slate-400'
+                          ? 'bg-slate-50 border border-slate-300 text-slate-900 font-bold focus:ring-slate-400'
                           : 'bg-slate-950 border border-white/10 text-white focus:ring-teal-500'
                       }`}
                     />
@@ -366,8 +370,8 @@ export default function ThemeCustomizerModal({
             {/* Preview wallpaper box */}
             {chatWallpaper && (
               <div className="pt-2">
-                <span className={`text-[10px] font-semibold block mb-1.5 ${
-                  themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                <span className={`text-[10px] font-bold block mb-1.5 ${
+                  themeMode === 'light' ? 'text-slate-800' : 'text-white/50'
                 }`}>
                   معاينة الخلفية النشطة:
                 </span>
@@ -385,9 +389,9 @@ export default function ThemeCustomizerModal({
           </div>
 
           {/* Section 4: Message Notification Tone */}
-          <div className="space-y-3 pt-4 border-t border-white/10">
+          <div className={`space-y-3 pt-4 border-t ${themeMode === 'light' ? 'border-slate-200' : 'border-white/10'}`}>
             <label className={`text-xs font-bold uppercase tracking-wider block ${
-              themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+              themeMode === 'light' ? 'text-slate-900 font-extrabold' : 'text-white/50'
             }`}>
               4. نغمة تنبيه الرسائل الجديدة (Message Tone)
             </label>
@@ -408,9 +412,9 @@ export default function ThemeCustomizerModal({
                     }`}
                   >
                     <div className="flex-1 min-w-0 pr-1 text-right">
-                      <span className="text-xs font-bold block">{tone.name}</span>
+                      <span className={`text-xs font-bold block ${themeMode === 'light' ? 'text-slate-900' : 'text-white'}`}>{tone.name}</span>
                       <span className={`text-[10px] block truncate ${
-                        themeMode === 'light' ? 'text-slate-500' : 'text-white/40'
+                        themeMode === 'light' ? 'text-slate-700 font-medium' : 'text-white/40'
                       }`}>{tone.description}</span>
                     </div>
 
@@ -419,12 +423,12 @@ export default function ThemeCustomizerModal({
                         onClick={() => handlePreviewMsgTone(tone.id as MessageToneType)}
                         className={`p-2 rounded-xl text-xs font-bold transition hover:scale-105 active:scale-95 cursor-pointer ${
                           themeMode === 'light'
-                            ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                            ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
                             : 'bg-white/10 hover:bg-white/20 text-white'
                         }`}
                         title="تشغيل تجريبي"
                       >
-                        <Volume2 className="w-4 h-4 text-teal-400" />
+                        <Volume2 className="w-4 h-4 text-teal-600" />
                       </button>
 
                       <button
@@ -432,11 +436,11 @@ export default function ThemeCustomizerModal({
                         className={`w-6 h-6 rounded-full flex items-center justify-center cursor-pointer ${
                           isSelected
                             ? getActiveBgColor() + ' text-white'
-                            : 'bg-white/10 hover:bg-white/20'
+                            : themeMode === 'light' ? 'bg-slate-200 hover:bg-slate-300' : 'bg-white/10 hover:bg-white/20'
                         }`}
                         title="اختيار هذه النغمة"
                       >
-                        {isSelected ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <div className="w-2.5 h-2.5 rounded-full bg-white/20" />}
+                        {isSelected ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <div className="w-2.5 h-2.5 rounded-full bg-slate-400" />}
                       </button>
                     </div>
                   </div>
@@ -446,9 +450,9 @@ export default function ThemeCustomizerModal({
           </div>
 
           {/* Section 5: Voice Call Ringtone */}
-          <div className="space-y-3 pt-4 border-t border-white/10">
+          <div className={`space-y-3 pt-4 border-t ${themeMode === 'light' ? 'border-slate-200' : 'border-white/10'}`}>
             <label className={`text-xs font-bold uppercase tracking-wider block ${
-              themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+              themeMode === 'light' ? 'text-slate-900 font-extrabold' : 'text-white/50'
             }`}>
               5. نغمة رنين المكالمات الصوتية (Call Ringtone)
             </label>
@@ -470,9 +474,9 @@ export default function ThemeCustomizerModal({
                     }`}
                   >
                     <div className="flex-1 min-w-0 pr-1 text-right">
-                      <span className="text-xs font-bold block">{tone.name}</span>
+                      <span className={`text-xs font-bold block ${themeMode === 'light' ? 'text-slate-900' : 'text-white'}`}>{tone.name}</span>
                       <span className={`text-[10px] block truncate ${
-                        themeMode === 'light' ? 'text-slate-500' : 'text-white/40'
+                        themeMode === 'light' ? 'text-slate-700 font-medium' : 'text-white/40'
                       }`}>{tone.description}</span>
                     </div>
 
@@ -481,14 +485,14 @@ export default function ThemeCustomizerModal({
                         onClick={() => handlePreviewCallTone(tone.id as CallToneType)}
                         className={`p-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 hover:scale-105 active:scale-95 cursor-pointer ${
                           isPlaying
-                            ? 'bg-rose-500/20 border border-rose-500/30 text-rose-400 font-bold scale-105'
+                            ? 'bg-rose-500/20 border border-rose-500/30 text-rose-600 font-bold scale-105'
                             : themeMode === 'light'
-                              ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                              ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
                               : 'bg-white/10 hover:bg-white/20 text-white'
                         }`}
                         title={isPlaying ? "إيقاف التشغيل" : "تشغيل تجريبي"}
                       >
-                        <Music className={`w-4 h-4 ${isPlaying ? 'animate-bounce text-rose-400' : 'text-teal-400'}`} />
+                        <Music className={`w-4 h-4 ${isPlaying ? 'animate-bounce text-rose-600' : 'text-teal-600'}`} />
                         {isPlaying && <span className="text-[9px]">يرن</span>}
                       </button>
 
@@ -497,11 +501,11 @@ export default function ThemeCustomizerModal({
                         className={`w-6 h-6 rounded-full flex items-center justify-center cursor-pointer ${
                           isSelected
                             ? getActiveBgColor() + ' text-white'
-                            : 'bg-white/10 hover:bg-white/20'
+                            : themeMode === 'light' ? 'bg-slate-200 hover:bg-slate-300' : 'bg-white/10 hover:bg-white/20'
                         }`}
                         title="اختيار هذه النغمة"
                       >
-                        {isSelected ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <div className="w-2.5 h-2.5 rounded-full bg-white/20" />}
+                        {isSelected ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <div className="w-2.5 h-2.5 rounded-full bg-slate-400" />}
                       </button>
                     </div>
                   </div>
@@ -511,47 +515,43 @@ export default function ThemeCustomizerModal({
           </div>
 
           {/* Section 6: Permanent Device Notifications */}
-          <div className="space-y-3 pt-4 border-t border-white/10">
+          <div className={`space-y-3 pt-4 border-t ${themeMode === 'light' ? 'border-slate-200' : 'border-white/10'}`}>
             <label className={`text-xs font-bold uppercase tracking-wider block ${
-              themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+              themeMode === 'light' ? 'text-slate-900 font-extrabold' : 'text-white/50'
             }`}>
               6. إشعارات الجهاز الدائمة (Push Notifications)
             </label>
             <div className={`p-4 rounded-2xl border transition-all ${
               notifPermission === 'granted'
-                ? themeMode === 'light' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300'
+                ? themeMode === 'light' ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300'
                 : notifPermission === 'denied'
-                ? themeMode === 'light' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-rose-950/20 border-rose-500/30 text-rose-300'
-                : themeMode === 'light' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-amber-950/20 border-amber-500/30 text-amber-300'
+                ? themeMode === 'light' ? 'bg-rose-50 border-rose-300 text-rose-950' : 'bg-rose-950/20 border-rose-500/30 text-rose-300'
+                : themeMode === 'light' ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-amber-950/20 border-amber-500/30 text-amber-300'
             }`}>
               <div className="flex items-start gap-3">
                 <Bell className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  notifPermission === 'granted' ? 'text-emerald-500' : notifPermission === 'denied' ? 'text-rose-500' : 'text-amber-500'
+                  notifPermission === 'granted' ? 'text-emerald-600' : notifPermission === 'denied' ? 'text-rose-600' : 'text-amber-600'
                 }`} />
                 <div className="flex-1 text-right">
-                  <span className="text-xs font-bold block mb-1">حالة إشعارات الجهاز:</span>
+                  <span className={`text-xs font-bold block mb-1 ${themeMode === 'light' ? 'text-slate-900' : ''}`}>حالة إشعارات الجهاز:</span>
                   {notifPermission === 'granted' && (
-                    <p className="text-[11px] leading-relaxed">
+                    <p className={`text-[11px] leading-relaxed font-medium ${themeMode === 'light' ? 'text-emerald-950' : ''}`}>
                       مفعلة دائمًا ونشطة بنجاح! ✅ ستصلك الرسائل والمكالمات في الخلفية مع النغمات المميزة التي قمت باختيارها دون الحاجة لتفعيلها مرة أخرى.
                     </p>
                   )}
                   {notifPermission === 'denied' && (
-                    <p className="text-[11px] leading-relaxed">
+                    <p className={`text-[11px] leading-relaxed font-medium ${themeMode === 'light' ? 'text-rose-950' : ''}`}>
                       الإشعارات محظورة من قِبل إعدادات المتصفح على هذا الجهاز. ❌ يرجى تمكينها من خلال النقر على أيقونة القفل أو الإعدادات في شريط العنوان بالمتصفح لتشغيلها بشكل مستمر.
                     </p>
                   )}
                   {notifPermission === 'default' && (
                     <div className="space-y-2">
-                      <p className="text-[11px] leading-relaxed">
+                      <p className={`text-[11px] leading-relaxed font-medium ${themeMode === 'light' ? 'text-amber-950' : ''}`}>
                         لم يتم تفعيل الإشعارات بعد. اضغط على الزر أدناه لتفعيلها دفعة واحدة وبشكل مستمر دون أن يطلب منك التطبيق ذلك مجددًا.
                       </p>
                       <button
                         onClick={onRequestNotifPermission}
-                        className={`w-full py-2 px-4 rounded-xl text-xs font-bold transition hover:scale-[1.02] active:scale-[0.98] shadow-sm flex items-center justify-center gap-2 cursor-pointer ${
-                          themeMode === 'light'
-                            ? 'bg-amber-500 hover:bg-amber-600 text-white'
-                            : 'bg-amber-600 hover:bg-amber-700 text-white'
-                        }`}
+                        className="w-full py-2 px-4 rounded-xl text-xs font-bold transition hover:scale-[1.02] active:scale-[0.98] shadow-sm flex items-center justify-center gap-2 cursor-pointer bg-amber-500 hover:bg-amber-600 text-white"
                       >
                         <Bell className="w-4 h-4" />
                         تفعيل إشعارات الجهاز دائمًا
