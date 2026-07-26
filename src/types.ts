@@ -21,6 +21,8 @@ export interface Message {
   voice_url: string | null;
   created_at: string;
   is_read?: boolean;
+  is_delivered?: boolean;
+  status?: 'sent' | 'delivered' | 'read';
   reactions?: Record<string, string[]> | null;
 }
 

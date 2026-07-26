@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { Camera, Check, User, Save, X, Smile } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/firebase';
+import { doc, setDoc } from 'firebase/firestore';
 
 interface UserProfileModalProps {
   currentUsername: string;
   currentAvatarUrl: string | null;
   currentCustomStatus: string | null;
+  themeMode?: 'light' | 'dark';
   onClose: () => void;
   onUpdate: (newAvatarUrl: string, newCustomStatus: string | null) => void;
 }
@@ -36,6 +38,7 @@ export default function UserProfileModal({
   currentUsername,
   currentAvatarUrl,
   currentCustomStatus,
+  themeMode = 'dark',
   onClose,
   onUpdate,
 }: UserProfileModalProps) {
@@ -96,17 +99,12 @@ export default function UserProfileModal({
     setErrorMsg(null);
 
     try {
-      // Update avatar_url, custom_status, and last_seen in database
-      const { error } = await supabase
-        .from('fastsend_profiles')
-        .update({ 
-          avatar_url: selectedAvatar, 
-          custom_status: customStatus.trim() || null,
-          last_seen: new Date().toISOString() 
-        })
-        .eq('username', currentUsername);
-
-      if (error) throw error;
+      // Update avatar_url, custom_status, and last_seen in Firestore
+      await setDoc(doc(db, 'fastsend_profiles', currentUsername), {
+        avatar_url: selectedAvatar,
+        custom_status: customStatus.trim() || null,
+        last_seen: new Date().toISOString()
+      }, { merge: true });
 
       // Save custom status to localStorage so it works locally without database schema constraints
       if (customStatus.trim()) {
@@ -125,19 +123,27 @@ export default function UserProfileModal({
     }
   };
 
+  const isLight = themeMode === 'light';
+
   return (
-    <div className="fixed inset-0 bg-black/40 backdrop-blur-md flex items-center justify-center z-50 p-4">
-      <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative" dir="rtl">
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4">
+      <div className={`border rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative ${
+        isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-white/20 text-white'
+      }`} dir="rtl">
         
         {/* Header */}
-        <div className="flex justify-between items-center px-6 py-4 border-b border-white/10 shrink-0">
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
-            <Camera className="w-5 h-5 text-white" />
+        <div className={`flex justify-between items-center px-6 py-4 border-b shrink-0 ${
+          isLight ? 'border-slate-200 bg-slate-50' : 'border-white/10'
+        }`}>
+          <h2 className="text-lg font-bold flex items-center gap-2">
+            <Camera className={`w-5 h-5 ${isLight ? 'text-teal-700' : 'text-teal-400'}`} />
             <span>تعديل الملف الشخصي والحالة</span>
           </h2>
           <button
             onClick={onClose}
-            className="text-white/60 hover:text-white transition bg-white/5 hover:bg-white/10 rounded-full p-1.5 cursor-pointer"
+            className={`transition rounded-full p-1.5 cursor-pointer ${
+              isLight ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-800' : 'text-white/60 hover:text-white bg-white/5 hover:bg-white/10'
+            }`}
           >
             <X className="w-5 h-5" />
           </button>
@@ -176,18 +182,18 @@ export default function UserProfileModal({
               </label>
             </div>
             <div className="text-center mt-2">
-              <h3 className="font-bold text-white text-base flex items-center justify-center gap-1.5">
-                <User className="w-4 h-4 text-white/70" />
+              <h3 className={`font-bold text-base flex items-center justify-center gap-1.5 ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                <User className={`w-4 h-4 ${isLight ? 'text-slate-600' : 'text-white/70'}`} />
                 {currentUsername}
               </h3>
-              <p className="text-xs text-white/50 mt-0.5">الحساب نشط ومتصل بقاعدة البيانات</p>
+              <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-700 font-medium' : 'text-white/50'}`}>الحساب نشط ومتصل بقاعدة البيانات</p>
             </div>
           </div>
 
           {/* Custom Status Input */}
           <div className="space-y-2 text-right">
-            <label className="text-xs font-semibold text-white/70 flex items-center gap-1.5">
-              <Smile className="w-4 h-4 text-teal-300" />
+            <label className={`text-xs font-bold flex items-center gap-1.5 ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+              <Smile className={`w-4 h-4 ${isLight ? 'text-teal-700' : 'text-teal-300'}`} />
               <span>الحالة النصية الخاصة بك (Custom Status)</span>
             </label>
             <div className="relative">
@@ -197,13 +203,19 @@ export default function UserProfileModal({
                 onChange={(e) => setCustomStatus(e.target.value)}
                 placeholder="مثال: في اجتماع، مشغول، إلخ..."
                 maxLength={40}
-                className="w-full bg-white/5 border border-white/10 text-white placeholder-white/45 rounded-xl py-2.5 px-3 pl-12 text-xs text-right focus:outline-none focus:border-white/25"
+                className={`w-full rounded-xl py-2.5 px-3 pl-12 text-xs text-right focus:outline-none ${
+                  isLight 
+                    ? 'bg-slate-100 border border-slate-200 text-slate-900 placeholder-slate-500 focus:border-teal-600'
+                    : 'bg-white/5 border border-white/10 text-white placeholder-white/45 focus:border-white/25'
+                }`}
               />
               {customStatus && (
                 <button
                   type="button"
                   onClick={() => setCustomStatus('')}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white/80 transition text-[10px] cursor-pointer bg-white/10 px-1.5 py-0.5 rounded"
+                  className={`absolute left-3 top-1/2 -translate-y-1/2 transition text-[10px] cursor-pointer px-1.5 py-0.5 rounded ${
+                    isLight ? 'bg-slate-200 text-slate-700 hover:bg-slate-300' : 'bg-white/10 text-white/80 hover:text-white'
+                  }`}
                 >
                   مسح
                 </button>

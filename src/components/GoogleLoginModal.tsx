@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, AlertCircle, ArrowRight, Check } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 interface GoogleLoginModalProps {
   onClose: () => void;
@@ -32,47 +33,44 @@ export default function GoogleLoginModal({
     try {
       const email = account.email.trim().toLowerCase();
       const derivedUsername = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '');
-
-      // Check if user already exists
-      const { data: existingUser, error: checkError } = await supabase
-        .from('fastsend_profiles')
-        .select('*')
-        .eq('username', derivedUsername)
-        .maybeSingle();
-
-      if (checkError && checkError.code !== '42P01') throw checkError;
-
       const isHany = derivedUsername === 'hany' || email === 'hany.bayomy75@gmail.com';
 
-      if (existingUser) {
-        // If they already exist, update online status and log them in
-        await supabase
-          .from('fastsend_profiles')
-          .update({ status: 'online', last_seen: new Date().toISOString() })
-          .eq('username', derivedUsername);
+      // Check if user already exists in Firestore
+      const userRef = doc(db, 'fastsend_profiles', derivedUsername);
+      const userSnap = await getDoc(userRef);
 
-        onSuccess(derivedUsername, existingUser.avatar_url || account.avatar, isHany || (existingUser.is_approved !== false));
+      const generatedPassword = `google_oauth_${Math.random().toString(36).slice(-8)}`;
+
+      if (userSnap.exists()) {
+        const existingData = userSnap.data();
+        const approvedState = isHany || (existingData.is_approved !== false);
+        const userAvatar = existingData.avatar_url || account.avatar;
+
+        await setDoc(userRef, {
+          status: 'online',
+          last_seen: new Date().toISOString(),
+          is_approved: approvedState
+        }, { merge: true });
+
+        onSuccess(derivedUsername, userAvatar, approvedState);
       } else {
-        // Create new profile with Google info
-        const { error: insertError } = await supabase
-          .from('fastsend_profiles')
-          .insert({
-            username: derivedUsername,
-            password: `google_oauth_${Math.random().toString(36).slice(-8)}`, // random secure backup password
-            avatar_url: account.avatar,
-            status: 'online',
-            last_seen: new Date().toISOString(),
-            is_approved: isHany,
-            email: email,
-          });
-
-        if (insertError) throw insertError;
+        // Create new profile with Google info in Firestore
+        await setDoc(userRef, {
+          username: derivedUsername,
+          password: generatedPassword,
+          avatar_url: account.avatar,
+          status: 'online',
+          last_seen: new Date().toISOString(),
+          is_approved: isHany,
+          email: email,
+          created_at: new Date().toISOString()
+        });
 
         onSuccess(derivedUsername, account.avatar, isHany);
       }
     } catch (err: any) {
       console.error('Google signup error:', err);
-      setError(`خطأ أثناء تسجيل الدخول بجوجل: ${err.message || err}`);
+      setError(`خطأ أثناء تسجيل الدخول بـ Google: ${err?.message || 'تعذر الاتصال'}`);
     } finally {
       setLoading(false);
     }
@@ -96,27 +94,25 @@ export default function GoogleLoginModal({
 
     setLoading(true);
     try {
-      // Check if user already exists
-      const { data: existingUser, error: checkError } = await supabase
-        .from('fastsend_profiles')
-        .select('*')
-        .eq('username', derivedUsername)
-        .maybeSingle();
-
-      if (checkError && checkError.code !== '42P01') throw checkError;
+      // Check if user already exists in Firestore
+      const userRef = doc(db, 'fastsend_profiles', derivedUsername);
+      const userSnap = await getDoc(userRef);
 
       const isHany = derivedUsername === 'hany' || email === 'hany.bayomy75@gmail.com';
 
-      if (existingUser) {
-        // If they already exist, log in
-        await supabase
-          .from('fastsend_profiles')
-          .update({ status: 'online', last_seen: new Date().toISOString() })
-          .eq('username', derivedUsername);
+      if (userSnap.exists()) {
+        const existingData = userSnap.data();
+        const approvedState = isHany || (existingData.is_approved !== false);
+        const userAvatar = existingData.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80';
 
-        onSuccess(derivedUsername, existingUser.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80', isHany || (existingUser.is_approved !== false));
+        await setDoc(userRef, {
+          status: 'online',
+          last_seen: new Date().toISOString()
+        }, { merge: true });
+
+        onSuccess(derivedUsername, userAvatar, approvedState);
       } else {
-        // If they do not exist, proceed to step 2 to input displayName for the first signup
+        // If they do not exist, proceed to step 2 to input displayName for first signup
         setStep(2);
       }
     } catch (err: any) {
@@ -152,19 +148,17 @@ export default function GoogleLoginModal({
       ];
       const randomAvatar = avatars[Math.floor(Math.random() * avatars.length)];
 
-      const { error: insertError } = await supabase
-        .from('fastsend_profiles')
-        .insert({
-          username: derivedUsername,
-          password: `google_oauth_${Math.random().toString(36).slice(-8)}`,
-          avatar_url: randomAvatar,
-          status: 'online',
-          last_seen: new Date().toISOString(),
-          is_approved: isHany,
-          email: email,
-        });
-
-      if (insertError) throw insertError;
+      const userRef = doc(db, 'fastsend_profiles', derivedUsername);
+      await setDoc(userRef, {
+        username: derivedUsername,
+        password: `google_oauth_${Math.random().toString(36).slice(-8)}`,
+        avatar_url: randomAvatar,
+        status: 'online',
+        last_seen: new Date().toISOString(),
+        is_approved: isHany,
+        email: email,
+        created_at: new Date().toISOString()
+      });
 
       onSuccess(derivedUsername, randomAvatar, isHany);
     } catch (err: any) {

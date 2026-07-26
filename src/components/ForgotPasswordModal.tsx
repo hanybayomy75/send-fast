@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Mail, ShieldQuestion, Check, AlertCircle, Copy, User } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/firebase';
+import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
 
 interface ForgotPasswordModalProps {
   onClose: () => void;
@@ -28,34 +29,40 @@ export default function ForgotPasswordModal({ onClose, themeMode }: ForgotPasswo
 
     setLoading(true);
     try {
-      // 1. Search by email first
-      let { data, error: fetchError } = await supabase
-        .from('fastsend_profiles')
-        .select('username, email, password')
-        .eq('email', term)
-        .maybeSingle();
+      let foundData: { username: string; email?: string | null; password?: string } | null = null;
 
-      if (fetchError) throw fetchError;
-
-      // 2. If not found by email, try searching by username
-      if (!data) {
-        const { data: usernameData, error: usernameFetchError } = await supabase
-          .from('fastsend_profiles')
-          .select('username, email, password')
-          .eq('username', term)
-          .maybeSingle();
-
-        if (usernameFetchError) throw usernameFetchError;
-        data = usernameData;
+      // 1. Search by email first in Firestore
+      const emailQuery = query(collection(db, 'fastsend_profiles'), where('email', '==', term));
+      const emailSnap = await getDocs(emailQuery);
+      
+      if (!emailSnap.empty) {
+        const docData = emailSnap.docs[0].data();
+        foundData = {
+          username: docData.username || emailSnap.docs[0].id,
+          email: docData.email || null,
+          password: docData.password || '••••••••',
+        };
+      } else {
+        // 2. Search by username in Firestore
+        const userDocRef = doc(db, 'fastsend_profiles', term);
+        const userSnap = await getDoc(userDocRef);
+        if (userSnap.exists()) {
+          const docData = userSnap.data();
+          foundData = {
+            username: docData.username || userSnap.id,
+            email: docData.email || null,
+            password: docData.password || '••••••••',
+          };
+        }
       }
 
-      if (!data) {
+      if (!foundData) {
         setError('عذراً، لم نجد أي حساب مسجل بهذا البريد الإلكتروني أو اسم المستخدم.');
       } else {
         setRecoveredUser({
-          username: data.username,
-          email: data.email || null,
-          password: data.password,
+          username: foundData.username,
+          email: foundData.email || null,
+          password: foundData.password || '••••••••',
         });
       }
     } catch (err: any) {

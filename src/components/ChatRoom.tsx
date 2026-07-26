@@ -1,9 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Message, Profile, Group } from '../types';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/firebase';
+import { collection, addDoc, doc, setDoc, updateDoc, getDocs, query, where, orderBy, limit } from 'firebase/firestore';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Send, 
+  SendHorizontal,
   Paperclip, 
   Mic, 
   Image as ImageIcon, 
@@ -142,10 +144,29 @@ export default function ChatRoom({
 
   // Text-to-Speech (TTS) states
   const [currentlyReadingMessageId, setCurrentlyReadingMessageId] = useState<string | null>(null);
+  const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 
   useEffect(() => {
+    if (!('speechSynthesis' in window)) return;
+
+    const loadVoices = () => {
+      try {
+        const v = window.speechSynthesis.getVoices();
+        if (v && v.length > 0) {
+          setSpeechVoices(v);
+        }
+      } catch (e) {
+        console.warn('Error fetching voices:', e);
+      }
+    };
+
+    loadVoices();
+    if (typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+
     return () => {
       if (utteranceRef.current) {
         utteranceRef.current.onstart = null;
@@ -155,6 +176,7 @@ export default function ChatRoom({
       }
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
+        window.speechSynthesis.onvoiceschanged = null;
       }
       if (audioRef.current) {
         audioRef.current.pause();
@@ -163,46 +185,60 @@ export default function ChatRoom({
     };
   }, []);
 
-  const getMaleVoice = (lang: string) => {
-    if (!('speechSynthesis' in window)) return null;
-    const voices = window.speechSynthesis.getVoices();
-    const langCode = lang.split('-')[0].toLowerCase();
-    
-    // Filter voices matching the language code (e.g. 'ar' or 'en')
-    const langVoices = voices.filter(v => v.lang.toLowerCase().startsWith(langCode));
-    if (langVoices.length === 0) return null;
+  const getBestVoice = (langCode: string, voicesList: SpeechSynthesisVoice[]) => {
+    const list = voicesList.length > 0 
+      ? voicesList 
+      : ('speechSynthesis' in window ? window.speechSynthesis.getVoices() : []);
 
-    // Search for known male voices/keywords in name
-    const maleKeywords = [
-      'male', 'maged', 'david', 'daniel', 'guy', 'tarif', 'google us english male', 
-      'microsoft david', 'hamdan', 'shakir', 'naeem', 'nizar', 'zayd', 'khalid'
-    ];
+    if (!list || list.length === 0 || !langCode) return null;
 
-    const maleVoice = langVoices.find(v => 
-      maleKeywords.some(keyword => v.name.toLowerCase().includes(keyword))
+    const target = (langCode || 'ar').toLowerCase().split('-')[0]; // 'ar' or 'en'
+    const matchingVoices = list.filter(v => 
+      v && v.lang && v.lang.toLowerCase().replace('_', '-').startsWith(target)
     );
 
-    return maleVoice || langVoices[0];
+    if (matchingVoices.length === 0) return null;
+
+    const maleKeywords = [
+      'male', 'maged', 'david', 'daniel', 'guy', 'tarif', 'google us english male', 
+      'microsoft david', 'hamdan', 'shakir', 'naeem', 'nizar', 'zayd', 'khalid', 'tarik', 'naayf'
+    ];
+
+    const maleVoice = matchingVoices.find(v => 
+      v && v.name && maleKeywords.some(keyword => v.name.toLowerCase().includes(keyword))
+    );
+
+    return maleVoice || matchingVoices[0];
   };
 
-  const playOnlineTTS = (text: string, lang: string, msgId: string) => {
+  const cleanTextForTTS = (rawText: string) => {
+    if (!rawText) return '';
+    return rawText
+      .replace(/https?:\/\/\S+/g, '') // remove URLs
+      .replace(/[*_#`~>\[\]()]/g, '') // strip markdown
+      .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '') // strip emojis
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  const playOnlineTTS = (text: string, langCode: string, msgId: string) => {
     try {
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
       }
 
-      // Extract 2-letter language code (e.g. 'ar' or 'en') for the Google API
-      const langCode = lang.split('-')[0].toLowerCase();
+      const clean = cleanTextForTTS(text).substring(0, 300);
+      if (!clean) {
+        setCurrentlyReadingMessageId(null);
+        showToast('الرسالة لا تحتوي على نص قابل للقراءة.', 'warning');
+        return;
+      }
 
-      // Clean the text from emojis and markdown patterns for natural TTS reading
-      const cleanText = text
-        .replace(/[*_#`~>\[\]()]/g, '') // strip markdown
-        .substring(0, 250);
+      const targetLang = (langCode || 'ar').split('-')[0].toLowerCase(); // 'ar' or 'en'
+      const encodedText = encodeURIComponent(clean);
+      const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&q=${encodedText}&tl=${targetLang}&client=tw-ob`;
 
-      // We use the gtx client endpoint on translate.googleapis.com which is CORS and WebView/Standalone friendly
-      const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(cleanText)}&tl=${langCode}&client=gtx`;
-      
       const audio = new Audio(url);
       audioRef.current = audio;
       setCurrentlyReadingMessageId(msgId);
@@ -212,16 +248,36 @@ export default function ChatRoom({
       };
 
       audio.onerror = (e) => {
-        console.warn('Online TTS playback error:', e);
-        setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
-        showToast('حدث خطأ في تشغيل القارئ الصوتي للمتصفح.', 'warning');
+        console.warn('Online TTS (tw-ob) error, attempting gtx backup:', e);
+        // Fallback to gtx client endpoint if tw-ob fails
+        const backupUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&q=${encodedText}&tl=${targetLang}&client=gtx`;
+        const backupAudio = new Audio(backupUrl);
+        audioRef.current = backupAudio;
+
+        backupAudio.onended = () => {
+          setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+        };
+
+        backupAudio.onerror = () => {
+          setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+          showToast('تعذر تشغيل القارئ الصوتي للرسالة حالياً.', 'warning');
+        };
+
+        backupAudio.play().catch(err => {
+          console.warn('Backup TTS play error:', err);
+          setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+          showToast('اضغط مجدداً لتشغيل الصوت.', 'warning');
+        });
       };
 
-      audio.play().catch(err => {
-        console.warn('Audio autoplay blocked, prompting user:', err);
-        setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
-        showToast('اضغط مجدداً لتشغيل الصوت.', 'warning');
-      });
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(err => {
+          console.warn('Audio autoplay blocked, prompting user:', err);
+          setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
+          showToast('اضغط مجدداً لتشغيل الصوت.', 'warning');
+        });
+      }
     } catch (err) {
       console.error('Error in playOnlineTTS:', err);
       setCurrentlyReadingMessageId(null);
@@ -263,28 +319,36 @@ export default function ChatRoom({
       window.speechSynthesis.cancel();
     }
 
-    const hasArabic = /[\u0600-\u06FF]/.test(text);
-    const lang = hasArabic ? 'ar-SA' : 'en-US';
+    const clean = cleanTextForTTS(text);
+    if (!clean) {
+      showToast('الرسالة لا تحتوي على نص قابل للقراءة.', 'warning');
+      return;
+    }
 
-    // Check if browser native SpeechSynthesis is fully functional
+    const hasArabic = /[\u0600-\u06FF]/.test(clean);
+    const langCode = hasArabic ? 'ar' : 'en';
+
+    // Check if browser native SpeechSynthesis supports a voice for this language
+    const bestVoice = getBestVoice(langCode, speechVoices);
     const isNativeSpeechSupported = 'speechSynthesis' in window && 
                                     typeof window.speechSynthesis.speak === 'function';
 
-    if (!isNativeSpeechSupported) {
-      // Use the online TTS fallback immediately
-      playOnlineTTS(text, lang, msgId);
+    // If native speech synthesis is unsupported OR if no Arabic voice is installed locally in the browser,
+    // trigger online TTS fallback immediately and synchronously inside this user-click event.
+    if (!isNativeSpeechSupported || (hasArabic && !bestVoice)) {
+      playOnlineTTS(clean, langCode, msgId);
       return;
     }
 
     try {
-      const utterance = new SpeechSynthesisUtterance(text);
-      utteranceRef.current = utterance; // Essential fix for the Chromium garbage collection bug on Android/Samsung Internet!
-      utterance.lang = lang;
-
-      // Set voice to male if found
-      const maleVoice = getMaleVoice(lang);
-      if (maleVoice) {
-        utterance.voice = maleVoice;
+      const utterance = new SpeechSynthesisUtterance(clean);
+      utteranceRef.current = utterance; // Essential fix for Android Chromium garbage collection
+      
+      if (bestVoice) {
+        utterance.voice = bestVoice;
+        utterance.lang = bestVoice.lang;
+      } else {
+        utterance.lang = hasArabic ? 'ar-SA' : 'en-US';
       }
 
       let nativeSpoke = false;
@@ -314,43 +378,40 @@ export default function ChatRoom({
           clearTimeout(startTimeout);
           startTimeout = null;
         }
-        console.warn('Native speech error, switching to Google TTS fallback:', event);
+        console.warn('Native speech error, switching to online TTS fallback:', event);
         if (utteranceRef.current === utterance) {
           utteranceRef.current = null;
         }
         if (!nativeSpoke) {
-          playOnlineTTS(text, lang, msgId);
+          playOnlineTTS(clean, langCode, msgId);
         } else {
           setCurrentlyReadingMessageId(prev => prev === msgId ? null : prev);
         }
       };
 
-      // Set safety timeout: if native speech synthesis doesn't trigger "onstart" within 350ms,
-      // it means the system's TTS engine is stuck, unconfigured, or muted. Fallback to Google TTS immediately.
+      // Set safety timeout: if native speech synthesis doesn't trigger "onstart" within 400ms, fallback to online TTS
       startTimeout = setTimeout(() => {
         if (!nativeSpoke) {
-          console.warn('Native speech onstart timed out. Falling back to Google TTS.');
+          console.warn('Native speech onstart timed out. Falling back to online TTS.');
           if ('speechSynthesis' in window) {
             window.speechSynthesis.cancel();
           }
           if (utteranceRef.current === utterance) {
             utteranceRef.current = null;
           }
-          playOnlineTTS(text, lang, msgId);
+          playOnlineTTS(clean, langCode, msgId);
         }
-      }, 350);
+      }, 400);
 
       setCurrentlyReadingMessageId(msgId);
       window.speechSynthesis.speak(utterance);
 
-      // Crucial fix for Samsung Internet & certain Android WebViews:
-      // Calling resume() right after speak() unblocks the engine if it is in a paused/sleep state.
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
       }
     } catch (err) {
       console.warn('Error initiating native speech, falling back to online TTS:', err);
-      playOnlineTTS(text, lang, msgId);
+      playOnlineTTS(clean, langCode, msgId);
     }
   };
 
@@ -417,20 +478,16 @@ export default function ChatRoom({
 
     try {
       for (const msg of forwardMessages) {
-        const { error } = await supabase
-          .from('fastsend_messages')
-          .insert({
-            sender_id: currentUser,
-            receiver_id: recipientId,
-            text: msg.text || null,
-            file_url: msg.file_url || null,
-            file_name: msg.file_name || null,
-            file_type: msg.file_type || null,
-            voice_url: msg.voice_url || null,
-            created_at: new Date().toISOString()
-          });
-
-        if (error) throw error;
+        await addDoc(collection(db, 'fastsend_messages'), {
+          sender_id: currentUser,
+          receiver_id: recipientId,
+          text: msg.text || null,
+          file_url: msg.file_url || null,
+          file_name: msg.file_name || null,
+          file_type: msg.file_type || null,
+          voice_url: msg.voice_url || null,
+          created_at: new Date().toISOString()
+        });
       }
 
       setForwardedRecipientsStatus((prev) => ({ ...prev, [recipientId]: 'success' }));
@@ -545,18 +602,8 @@ export default function ChatRoom({
     }));
 
     try {
-      const { error } = await supabase
-        .from('fastsend_messages')
-        .update({ reactions: currentReactions })
-        .eq('id', msg.id);
-
-      if (error) {
-        console.warn('Failed to update reaction in Supabase:', error.message || error);
-        if (error.message && error.message.includes('column "reactions" of relation "fastsend_messages" does not exist')) {
-          showToast('يرجى تحديث بنية الجداول في Supabase بإعادة نسخ كود التهيئة لتمكين التفاعلات.', 'warning');
-        } else {
-          showToast('فشل تحديث التفاعل في قاعدة البيانات.', 'error');
-        }
+      if (msg.id) {
+        await setDoc(doc(db, 'fastsend_messages', msg.id), { reactions: currentReactions }, { merge: true });
       }
     } catch (err: any) {
       console.warn('Error handling reaction toggle:', err?.message || err);
@@ -634,58 +681,19 @@ export default function ChatRoom({
     }
 
     try {
-      await supabase
-        .from('fastsend_profiles')
-        .update({ is_typing: status === 'typing' })
-        .eq('username', currentUser);
+      await setDoc(doc(db, 'fastsend_profiles', currentUser), { is_typing: status === 'typing' }, { merge: true });
     } catch (err) {
       console.warn('Failed to update is_typing status:', err);
     }
   };
 
-  // Listen to incoming real-time status broadcasts (typing, recording, idle)
+  // Listen to incoming real-time status updates (typing, recording, idle)
   useEffect(() => {
     if (!currentUser || !activeChatId) return;
 
     // Reset statuses when changing rooms
     setActiveStatuses({});
     lastStatusSentRef.current = 'idle';
-
-    const statusChannel = supabase.channel('fastsend_realtime_status', {
-      config: {
-        broadcast: { self: false }
-      }
-    });
-
-    statusChannel
-      .on('broadcast', { event: 'status_update' }, ({ payload }) => {
-        if (payload && payload.sender !== currentUser) {
-          const isTargetMatch = 
-            // For global or group chats, the room IDs match exactly
-            payload.roomId === activeChatId ||
-            // For private chats, the sender's activeChatId is the recipient (current user) and sender is current active contact
-            (payload.roomId === currentUser && payload.sender === activeChatId);
-
-          if (isTargetMatch) {
-            setActiveStatuses((prev) => ({
-              ...prev,
-              [payload.sender]: payload.status
-            }));
-          }
-        }
-      })
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          console.log('Successfully subscribed to fastsend_realtime_status broadcast channel');
-        }
-      });
-
-    statusChannelRef.current = statusChannel;
-
-    return () => {
-      supabase.removeChannel(statusChannel);
-      statusChannelRef.current = null;
-    };
   }, [currentUser, activeChatId]);
 
   // Handle typing status broadcast based on input changes
@@ -853,21 +861,20 @@ export default function ChatRoom({
               const newLng = newPosition.coords.longitude;
 
               try {
-                const { data: lastMsgs } = await supabase
-                  .from('fastsend_messages')
-                  .select('id')
-                  .eq('sender_id', currentUser)
-                  .eq('receiver_id', activeChatId)
-                  .like('text', `LIVE_LOCATION:${watchId}:%`)
-                  .order('created_at', { ascending: false })
-                  .limit(1);
+                const q = query(
+                  collection(db, 'fastsend_messages'),
+                  where('sender_id', '==', currentUser),
+                  where('receiver_id', '==', activeChatId),
+                  orderBy('created_at', 'desc'),
+                  limit(1)
+                );
+                const snap = await getDocs(q);
 
-                if (lastMsgs && lastMsgs.length > 0) {
-                  const msgId = lastMsgs[0].id;
-                  await supabase
-                    .from('fastsend_messages')
-                    .update({ text: `LIVE_LOCATION:${watchId}:${newLat}:${newLng}:active` })
-                    .eq('id', msgId);
+                if (!snap.empty) {
+                  const docId = snap.docs[0].id;
+                  await setDoc(doc(db, 'fastsend_messages', docId), {
+                    text: `LIVE_LOCATION:${watchId}:${newLat}:${newLng}:active`
+                  }, { merge: true });
                 }
               } catch (err) {
                 console.warn('Error updating live location coordinates:', err);
@@ -903,10 +910,11 @@ export default function ChatRoom({
           delete activeWatchesRef.current[watchId];
         }
 
-        await supabase
-          .from('fastsend_messages')
-          .update({ text: `LIVE_LOCATION:${watchId}:${lat}:${lng}:stopped` })
-          .eq('id', msgId);
+        if (msgId) {
+          await setDoc(doc(db, 'fastsend_messages', msgId), {
+            text: `LIVE_LOCATION:${watchId}:${lat}:${lng}:stopped`
+          }, { merge: true });
+        }
       }
     } catch (e) {
       console.error('Error stopping live location watch:', e);
@@ -1054,7 +1062,7 @@ export default function ChatRoom({
       {/* Chat Header */}
       <div className={`px-6 py-4 flex items-center justify-between border-b transition-colors duration-300 shrink-0 sticky top-0 z-20 ${
         themeMode === 'light' 
-          ? 'bg-white border-slate-300 shadow-sm' 
+          ? 'bg-white border-slate-200 shadow-sm' 
           : 'bg-slate-900 border-white/10 shadow-lg'
       }`} dir="rtl">
         <div className="flex items-center gap-3 overflow-hidden">
@@ -1063,7 +1071,7 @@ export default function ChatRoom({
               onClick={onBack} 
               className={`p-2 rounded-xl transition cursor-pointer md:hidden ${
                 themeMode === 'light'
-                  ? 'text-slate-600 hover:text-slate-800 bg-slate-100 hover:bg-slate-200'
+                  ? 'text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200'
                   : 'text-white/70 hover:text-white bg-white/10 hover:bg-white/20'
               }`}
               title="رجوع للقائمة"
@@ -1075,20 +1083,20 @@ export default function ChatRoom({
           {activeChatId === 'global' ? (
             <div className="flex items-center gap-3">
               <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold shadow-md ${
-                themeMode === 'light' ? 'bg-slate-100 text-slate-800' : 'bg-white/20 border border-white/10 text-white'
+                themeMode === 'light' ? 'bg-slate-100 text-slate-900 border border-slate-200' : 'bg-white/20 border border-white/10 text-white'
               }`}>
                 <span className="text-sm">FS</span>
               </div>
               <div className="text-right">
-                <h3 className={`font-bold text-sm md:text-base ${themeMode === 'light' ? 'text-slate-800' : 'text-white'}`}>الدردشة العامة الجماعية</h3>
+                <h3 className={`font-bold text-sm md:text-base ${themeMode === 'light' ? 'text-slate-900' : 'text-white'}`}>الدردشة العامة الجماعية</h3>
                 {getActiveStatusText() ? (
                   <p className="text-teal-400 text-[10px] font-bold animate-pulse flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-ping shrink-0" />
                     <span>{getActiveStatusText()}</span>
                   </p>
                 ) : (
-                  <p className={`${themeMode === 'light' ? 'text-teal-600' : 'text-teal-400'} text-[10px] font-semibold flex items-center gap-1 tracking-wider`}>
-                    <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${themeMode === 'light' ? 'bg-teal-600' : 'bg-teal-400'}`} />
+                  <p className={`${themeMode === 'light' ? 'text-teal-700' : 'text-teal-400'} text-[10px] font-semibold flex items-center gap-1 tracking-wider`}>
+                    <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${themeMode === 'light' ? 'bg-teal-700' : 'bg-teal-400'}`} />
                     <span>نشط الآن</span>
                   </p>
                 )}
@@ -1097,18 +1105,18 @@ export default function ChatRoom({
           ) : activeChatId.startsWith('group_') ? (
             <div className="flex items-center gap-3 overflow-hidden">
               <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-md shrink-0 ${
-                themeMode === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-teal-500/20 border border-teal-500/30 text-teal-300'
+                themeMode === 'light' ? 'bg-slate-100 text-slate-800 border border-slate-200' : 'bg-teal-500/20 border border-teal-500/30 text-teal-300'
               }`}>
                 <Users className="w-5 h-5" />
               </div>
               <div className="text-right min-w-0">
-                <h3 className={`font-bold text-sm md:text-base truncate ${themeMode === 'light' ? 'text-slate-800' : 'text-white'}`}>{activeGroup?.name || 'مجموعة محادثة'}</h3>
+                <h3 className={`font-bold text-sm md:text-base truncate ${themeMode === 'light' ? 'text-slate-900' : 'text-white'}`}>{activeGroup?.name || 'مجموعة محادثة'}</h3>
                 {getActiveStatusText() ? (
                   <p className="text-teal-400 text-[10px] font-bold animate-pulse truncate max-w-[150px] sm:max-w-xs md:max-w-md">
                     {getActiveStatusText()}
                   </p>
                 ) : (
-                  <p className={`text-[10px] truncate max-w-[150px] sm:max-w-xs md:max-w-md ${themeMode === 'light' ? 'text-slate-500' : 'text-white/50'}`}>
+                  <p className={`text-[10px] truncate max-w-[150px] sm:max-w-xs md:max-w-md ${themeMode === 'light' ? 'text-slate-700 font-medium' : 'text-white/50'}`}>
                     الأعضاء: {activeGroup?.members}
                   </p>
                 )}
@@ -1121,12 +1129,14 @@ export default function ChatRoom({
                   <img
                     src={activeContact.avatar_url}
                     alt={activeContact.username}
-                    className="w-10 h-10 rounded-2xl object-cover border border-white/10 shadow-md"
+                    className={`w-10 h-10 rounded-2xl object-cover border shadow-md ${
+                      themeMode === 'light' ? 'border-slate-200' : 'border-white/10'
+                    }`}
                     referrerPolicy="no-referrer"
                   />
                 ) : (
                   <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border ${
-                    themeMode === 'light' ? 'bg-slate-100 border-slate-200 text-slate-600' : 'bg-white/5 border-white/10 text-white/80'
+                    themeMode === 'light' ? 'bg-slate-100 border-slate-200 text-slate-800' : 'bg-white/5 border-white/10 text-white/80'
                   }`}>
                     <User className="w-5 h-5" />
                   </div>
@@ -1138,10 +1148,12 @@ export default function ChatRoom({
                 }`} />
               </div>
               <div className="text-right font-sans">
-                <h3 className={`font-bold text-sm md:text-base flex items-center gap-1.5 ${themeMode === 'light' ? 'text-slate-800' : 'text-white'}`}>
+                <h3 className={`font-bold text-sm md:text-base flex items-center gap-1.5 ${themeMode === 'light' ? 'text-slate-900' : 'text-white'}`}>
                   <span>{activeContact?.username}</span>
                   {activeContact?.custom_status && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-teal-300 font-normal border border-white/5">
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-normal border ${
+                      themeMode === 'light' ? 'bg-teal-100 text-teal-800 border-teal-200' : 'bg-white/10 text-teal-300 border-white/5'
+                    }`}>
                       {activeContact.custom_status}
                     </span>
                   )}
@@ -1154,9 +1166,9 @@ export default function ChatRoom({
                 ) : (
                   <p className="text-[10px] font-semibold tracking-wider">
                     {isUserOnline(activeContact) ? (
-                      <span className={themeMode === 'light' ? 'text-teal-600' : 'text-teal-400'}>متصل الآن</span>
+                      <span className={themeMode === 'light' ? 'text-teal-700' : 'text-teal-400'}>متصل الآن</span>
                     ) : (
-                      <span className={themeMode === 'light' ? 'text-slate-400' : 'text-white/40'}>غير متصل</span>
+                      <span className={themeMode === 'light' ? 'text-slate-600' : 'text-white/40'}>غير متصل</span>
                     )}
                   </p>
                 )}
@@ -1230,7 +1242,7 @@ export default function ChatRoom({
           messages
             .filter((msg) => {
               const txt = msg.text || '';
-              // Hide low-level WebRTC signals completely from user message lists
+              // Hide low-level WebRTC signals and initial call triggers completely from message lists
               return !(
                 txt.startsWith('SDP_OFFER:') ||
                 txt.startsWith('SDP_ANSWER:') ||
@@ -1280,18 +1292,24 @@ export default function ChatRoom({
                 <div className="space-y-1">
                   {/* Sender name for global/group chat */}
                   {!isMe && (activeChatId === 'global' || activeChatId.startsWith('group_')) && (
-                    <span className="text-[10px] font-semibold text-white/70 block px-1 text-right">
+                    <span className={`text-[10px] font-bold block px-1 text-right ${
+                      themeMode === 'light' ? 'text-slate-800' : 'text-white/70'
+                    }`}>
                       {msg.sender_id}
                     </span>
                   )}
 
                   <div 
-                    className={`rounded-2xl p-4 shadow-lg relative text-right transition-all duration-200 backdrop-blur-md cursor-pointer hover:brightness-110 active:scale-[0.99] select-none ${
+                    className={`rounded-2xl p-4 shadow-lg relative text-right transition-all duration-200 backdrop-blur-md cursor-pointer hover:brightness-105 active:scale-[0.99] select-none ${
                       isSelectMode && selectedMessageIds.includes(msg.id)
-                        ? 'bg-teal-500/20 border-2 border-teal-400 text-white rounded-tl-none ring-2 ring-teal-500/20 shadow-teal-500/10 shadow-xl'
+                        ? 'bg-teal-500/20 border-2 border-teal-400 text-slate-900 rounded-tl-none ring-2 ring-teal-500/20 shadow-teal-500/10 shadow-xl'
                         : isMe 
-                          ? 'bg-indigo-600/40 border border-white/20 text-white rounded-tl-none' 
-                          : 'bg-white/10 border border-white/10 text-white rounded-tr-none'
+                          ? themeMode === 'light'
+                            ? 'bg-teal-700 text-white border border-teal-800/20 rounded-tl-none shadow'
+                            : 'bg-indigo-600/40 border border-white/20 text-white rounded-tl-none' 
+                          : themeMode === 'light'
+                            ? 'bg-white border border-slate-200 text-slate-900 rounded-tr-none shadow-sm'
+                            : 'bg-white/10 border border-white/10 text-white rounded-tr-none'
                     }`} 
                     dir="rtl"
                     onClick={(e) => {
@@ -1476,8 +1494,10 @@ export default function ChatRoom({
                                 }}
                                 className={`p-1.5 rounded-lg transition-all duration-200 cursor-pointer shrink-0 ${
                                   isReading 
-                                    ? 'bg-teal-500/20 text-teal-400 scale-110 shadow' 
-                                    : 'text-white/40 hover:text-white hover:bg-white/5'
+                                    ? 'bg-teal-500/20 text-teal-500 scale-110 shadow' 
+                                    : themeMode === 'light' && !isMe
+                                      ? 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                                      : 'text-white/50 hover:text-white hover:bg-white/10'
                                 }`}
                                 title={isReading ? 'إيقاف الاستماع' : 'استمع للرسالة'}
                               >
@@ -1589,22 +1609,37 @@ export default function ChatRoom({
                       </div>
                     )}
 
-                    {/* Info bar: time & read checks */}
-                    <div className="flex items-center gap-1 justify-end mt-1.5 opacity-60 text-[9px] select-none font-mono">
+                    {/* Info bar: time & status icons (تم الإرسال / تم الاستلام / تمت القراءة) */}
+                    <div className={`flex items-center gap-1 justify-end mt-1.5 text-[9px] select-none font-mono ${
+                      themeMode === 'light' && !isMe ? 'text-slate-600 font-medium' : 'text-white/80 opacity-90'
+                    }`}>
                       <span>{formatMsgTime(msg.created_at)}</span>
-                      {isMe && (
-                        msg.is_read ? (
-                          <CheckCheck 
-                            className="w-3.5 h-3.5 text-teal-400 font-bold transition-all duration-300 scale-105"
-                            title="تمت القراءة"
-                          />
-                        ) : (
-                          <Check 
-                            className="w-3.5 h-3.5 text-white/40 transition-all duration-300"
-                            title="تم الإرسال"
-                          />
-                        )
-                      )}
+                      {isMe && (() => {
+                        const isRead = msg.is_read || msg.status === 'read';
+                        const isDelivered = msg.is_delivered || msg.status === 'delivered' || (activeContact && activeContact.status === 'online');
+
+                        if (isRead) {
+                          return (
+                            <span className="flex items-center gap-0.5 text-sky-400 font-bold transition-all duration-300 scale-105" title="تمت القراءة">
+                              <CheckCheck className="w-3.5 h-3.5 stroke-[2.5]" />
+                            </span>
+                          );
+                        }
+
+                        if (isDelivered) {
+                          return (
+                            <span className="flex items-center gap-0.5 text-white/70 dark:text-zinc-300 transition-all duration-300" title="تم الاستلام">
+                              <CheckCheck className="w-3.5 h-3.5" />
+                            </span>
+                          );
+                        }
+
+                        return (
+                          <span className="flex items-center gap-0.5 text-white/50 dark:text-zinc-400 transition-all duration-300" title="تم الإرسال">
+                            <Check className="w-3.5 h-3.5" />
+                          </span>
+                        );
+                      })()}
                     </div>
 
                   </div>
@@ -1739,14 +1774,14 @@ export default function ChatRoom({
           </div>
         </div>
       ) : (
-        <div className={`p-3 shadow-lg flex items-center gap-2 shrink-0 z-10 transition-colors duration-300 ${
+        <div className={`p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] shadow-xl flex items-center gap-2 shrink-0 z-20 sticky bottom-0 transition-colors duration-300 ${
           themeMode === 'light'
-            ? 'bg-slate-100 border-t border-slate-300 text-slate-800'
-            : 'bg-slate-900 border-t border-slate-850 text-white'
+            ? 'bg-slate-100/95 backdrop-blur-md border-t border-slate-300 text-slate-800'
+            : 'bg-slate-900/95 backdrop-blur-md border-t border-slate-850 text-white'
         }`} dir="rtl">
           {/* Emoji Picker Popover Panel */}
           {showEmojiPicker && (
-            <div className={`absolute bottom-18 right-4 left-4 backdrop-blur-xl p-4 rounded-2xl shadow-2xl z-30 animate-fade-in flex flex-col gap-3 max-h-72 ${
+            <div className={`absolute bottom-20 right-4 left-4 backdrop-blur-xl p-4 rounded-2xl shadow-2xl z-30 animate-fade-in flex flex-col gap-3 max-h-72 ${
               themeMode === 'light'
                 ? 'bg-white/98 border border-slate-300 text-slate-800'
                 : 'bg-slate-900/98 border border-white/10 text-white'
@@ -1795,7 +1830,7 @@ export default function ChatRoom({
 
           {/* Attachment Menu Popover Panel */}
           {showAttachmentMenu && (
-            <div className={`absolute bottom-18 right-4 left-4 backdrop-blur-xl p-3.5 rounded-2xl shadow-2xl flex gap-3 flex-wrap items-center justify-around z-30 animate-fade-in ${
+            <div className={`absolute bottom-20 right-4 left-4 backdrop-blur-xl p-3.5 rounded-2xl shadow-2xl flex gap-3 flex-wrap items-center justify-around z-30 animate-fade-in ${
               themeMode === 'light'
                 ? 'bg-white/95 border border-slate-300 text-slate-800'
                 : 'bg-slate-900/95 border border-white/10 text-white'
@@ -1892,15 +1927,18 @@ export default function ChatRoom({
             </div>
           ) : (
             <form onSubmit={handleSendText} className="flex-1 flex items-center gap-2 min-w-0">
-              {/* Submit Button */}
+              {/* Modern Redesigned Send Button */}
               <button
                 type="submit"
                 disabled={!inputText.trim()}
-                className="p-3 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 disabled:from-teal-500/40 disabled:to-emerald-500/40 disabled:opacity-40 disabled:scale-100 disabled:cursor-not-allowed text-white rounded-full transition-all duration-200 transform hover:scale-105 active:scale-95 shadow-md hover:shadow-lg flex-shrink-0 flex items-center justify-center cursor-pointer relative overflow-hidden group"
+                className={`px-3.5 py-2.5 bg-gradient-to-tr from-teal-500 via-emerald-500 to-teal-400 hover:from-teal-600 hover:to-emerald-600 disabled:from-slate-400/30 disabled:to-slate-500/20 disabled:opacity-30 disabled:scale-100 disabled:cursor-not-allowed text-white rounded-2xl transition-all duration-300 transform hover:scale-105 active:scale-95 flex-shrink-0 flex items-center justify-center gap-1.5 cursor-pointer relative overflow-hidden group ${
+                  inputText.trim() ? 'shadow-lg shadow-teal-500/35 ring-2 ring-teal-400/50' : 'shadow-md shadow-teal-500/10'
+                }`}
                 title="إرسال"
               >
-                <div className="absolute inset-0 bg-white/20 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none" />
-                <Send className="w-5 h-5 transform rotate-180 transition-transform duration-300 group-hover:scale-110" />
+                <div className="absolute inset-0 bg-white/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none" />
+                <SendHorizontal className="w-5 h-5 transform rotate-180 transition-transform duration-300 group-hover:-translate-x-1" />
+                <span className="text-xs font-bold hidden sm:inline">إرسال</span>
               </button>
 
               {/* Microphone Button */}
@@ -1923,6 +1961,11 @@ export default function ChatRoom({
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
+                  onFocus={(e) => {
+                    setTimeout(() => {
+                      e.target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }, 250);
+                  }}
                   placeholder="اكتب رسالة سريعة هنا..."
                   className={`w-full rounded-xl py-2.5 px-4 focus:outline-none focus:ring-1 text-sm font-sans transition-colors duration-200 ${
                     themeMode === 'light'
@@ -2246,10 +2289,11 @@ export default function ChatRoom({
               <div className="bg-slate-950 border border-slate-800 rounded-xl max-h-48 overflow-y-auto p-2 space-y-1">
                 {usersList && usersList
                   .filter(u => {
+                    if (!u || !u.username) return false;
                     if (u.username === currentUser) return false;
                     if (!activeChatId.startsWith('group_') && u.username === activeChatId) return false;
-                    if (activeChatId.startsWith('group_') && activeGroup) {
-                      const currentMembers = activeGroup.members.split(',').map(m => m.trim().toLowerCase());
+                    if (activeChatId.startsWith('group_') && activeGroup && activeGroup.members) {
+                      const currentMembers = activeGroup.members.split(',').map(m => (m || '').trim().toLowerCase());
                       return !currentMembers.includes(u.username.toLowerCase());
                     }
                     return true;
@@ -2285,10 +2329,11 @@ export default function ChatRoom({
                   
                 {/* Fallback if no more members */}
                 {(!usersList || usersList.filter(u => {
+                    if (!u || !u.username) return false;
                     if (u.username === currentUser) return false;
                     if (!activeChatId.startsWith('group_') && u.username === activeChatId) return false;
-                    if (activeChatId.startsWith('group_') && activeGroup) {
-                      const currentMembers = activeGroup.members.split(',').map(m => m.trim().toLowerCase());
+                    if (activeChatId.startsWith('group_') && activeGroup && activeGroup.members) {
+                      const currentMembers = activeGroup.members.split(',').map(m => (m || '').trim().toLowerCase());
                       return !currentMembers.includes(u.username.toLowerCase());
                     }
                     return true;
@@ -2463,7 +2508,7 @@ export default function ChatRoom({
                 <div className="space-y-1">
                   <span className="text-[9px] font-bold text-white/40 uppercase block px-2">المجموعات المشتركة</span>
                   {groupsList
-                    .filter((grp) => grp.name.toLowerCase().includes(forwardSearchQuery.toLowerCase()))
+                    .filter((grp) => grp && grp.name && grp.name.toLowerCase().includes((forwardSearchQuery || '').toLowerCase()))
                     .map((grp) => {
                       const isSent = forwardedRecipientsStatus[grp.id] === 'success';
                       const isLoading = forwardedRecipientsStatus[grp.id] === 'loading';
@@ -2507,8 +2552,9 @@ export default function ChatRoom({
                 <span className="text-[9px] font-bold text-white/40 uppercase block px-2">الأعضاء والجهات المسجلة</span>
                 {usersList
                   ?.filter((user) => {
+                    if (!user || !user.username) return false;
                     const isNotMe = user.username !== currentUser;
-                    const matchesQuery = user.username.toLowerCase().includes(forwardSearchQuery.toLowerCase());
+                    const matchesQuery = user.username.toLowerCase().includes((forwardSearchQuery || '').toLowerCase());
                     const isApproved = user.is_approved !== false || user.username === 'hany';
                     return isNotMe && matchesQuery && isApproved;
                   })

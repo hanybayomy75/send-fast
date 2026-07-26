@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, UserPlus, Check, Trash2, Shield, User, Lock, Users, Search, AlertCircle } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/firebase';
+import { doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { Profile } from '../types';
 
 interface AdminPanelModalProps {
@@ -43,17 +44,15 @@ export default function AdminPanelModal({
   );
 
   const filteredApprovedUsers = approvedUsers.filter((u) =>
-    u.username.toLowerCase().includes(searchQuery.toLowerCase())
+    u && u.username && u.username.toLowerCase().includes((searchQuery || '').toLowerCase())
   );
 
   const handleApproveUser = async (username: string) => {
     setLoadingAction(username);
     try {
-      const { error } = await supabase
-        .from('fastsend_profiles')
-        .update({ is_approved: true })
-        .eq('username', username);
-      if (error) throw error;
+      await setDoc(doc(db, 'fastsend_profiles', username), {
+        is_approved: true
+      }, { merge: true });
       onRefresh();
     } catch (err: any) {
       alert(`خطأ أثناء تفعيل المستخدم: ${err.message}`);
@@ -66,11 +65,7 @@ export default function AdminPanelModal({
     if (!window.confirm(`هل أنت متأكد من رغبتك في حذف وإزالة العضو @${username} تماماً من التطبيق؟ سيمسح هذا كافة رسائله ومحادثاته.`)) return;
     setLoadingAction(username);
     try {
-      const { error } = await supabase
-        .from('fastsend_profiles')
-        .delete()
-        .eq('username', username);
-      if (error) throw error;
+      await deleteDoc(doc(db, 'fastsend_profiles', username));
       onRefresh();
     } catch (err: any) {
       alert(`خطأ أثناء حذف المستخدم: ${err.message}`);
@@ -96,53 +91,25 @@ export default function AdminPanelModal({
 
     setLoadingAction('add');
     try {
-      // Check if user already exists
-      const { data: existing } = await supabase
-        .from('fastsend_profiles')
-        .select('username')
-        .eq('username', formatted)
-        .maybeSingle();
-
-      if (existing) {
+      // Check if user already exists in current list
+      const alreadyInList = usersList.some((u) => u && u.username && u.username.toLowerCase() === formatted);
+      if (alreadyInList) {
         setAdminAddError('اسم المستخدم هذا مسجل مسبقاً بالفعل.');
         setLoadingAction(null);
         return;
       }
 
       const defaultAvatar = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80';
-      
-      const payload: any = {
+
+      await setDoc(doc(db, 'fastsend_profiles', formatted), {
         username: formatted,
         password: adminNewPassword,
         avatar_url: defaultAvatar,
         status: 'offline',
         last_seen: new Date().toISOString(),
-        is_approved: true
-      };
-
-      let { error } = await supabase
-        .from('fastsend_profiles')
-        .insert(payload);
-
-      if (error) {
-        const errMsg = error.message || '';
-        // If there is a missing column error (code 42703 or has specific words), retry with minimal payload
-        if (error.code === '42703' || errMsg.includes('column') || errMsg.includes('is_approved') || errMsg.includes('does not exist')) {
-          console.warn('Retrying user insert with core columns only...', error);
-          const { error: retryError } = await supabase
-            .from('fastsend_profiles')
-            .insert({
-              username: formatted,
-              password: adminNewPassword,
-              avatar_url: defaultAvatar,
-              status: 'offline',
-              last_seen: new Date().toISOString()
-            });
-          if (retryError) throw retryError;
-        } else {
-          throw error;
-        }
-      }
+        is_approved: true,
+        created_at: new Date().toISOString()
+      });
 
       setAdminAddSuccess(`تم إضافة وتفعيل العضو @${formatted} بنجاح!`);
       setAdminNewUsername('');
@@ -151,11 +118,7 @@ export default function AdminPanelModal({
     } catch (err: any) {
       console.error('Error adding user:', err);
       const errMsg = err?.message || '';
-      if (errMsg.includes('is_approved') || errMsg.includes('column') || err?.code === 'PGRST204') {
-        setAdminAddError(`فشل الإضافة بسبب نقص عمود التفعيل (is_approved) في قاعدة البيانات بـ Supabase. لحل هذه المشكلة فوراً دون فقدان أي بيانات، يرجى تسجيل الخروج والضغط على زر "تهيئة قاعدة البيانات ⚙️" في أعلى صفحة الدخول، ونسخ كود التحديث وتشغيله في Supabase SQL Editor لتفعيل الميزات الجديدة فوراً!`);
-      } else {
-        setAdminAddError(`فشل الإضافة: ${errMsg}`);
-      }
+      setAdminAddError(`فشل الإضافة: ${errMsg || 'خطأ أثناء الاتصال بقاعدة البيانات'}`);
     } finally {
       setLoadingAction(null);
     }

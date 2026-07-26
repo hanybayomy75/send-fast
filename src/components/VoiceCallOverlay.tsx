@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ShieldAlert, Lock, Unlock, Smartphone } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/firebase';
+import { doc, getDoc, collection, addDoc, query, where, getDocs, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import { playCallRingtone, CallToneType } from '../lib/audio_synth';
 
 interface VoiceCallOverlayProps {
@@ -152,17 +153,7 @@ export default function VoiceCallOverlay({
   // Helper to send a signaling message
   const sendSignal = async (text: string) => {
     try {
-      // 1. Broadcast instantly via the active channel reference for ultra-low latency connection
-      if (rtcChannelRef.current) {
-        rtcChannelRef.current.send({
-          type: 'broadcast',
-          event: 'signal',
-          payload: { text }
-        });
-      }
-
-      // 2. Insert to database as a reliable fallback
-      await supabase.from('fastsend_messages').insert({
+      await addDoc(collection(db, 'fastsend_messages'), {
         sender_id: currentUser,
         receiver_id: partnerName,
         text: text,
@@ -329,21 +320,22 @@ export default function VoiceCallOverlay({
     }
   };
 
-  // Poll call status and signaling messages
+  // Poll call status and signaling messages from Firestore
   const pollCallStatus = async () => {
     try {
-      const { data, error } = await supabase
-        .from('fastsend_messages')
-        .select('text, sender_id')
-        .or(`receiver_id.eq."${currentUser}",sender_id.eq."${currentUser}"`)
-        .order('created_at', { ascending: false })
-        .limit(150);
+      const q = query(collection(db, 'fastsend_messages'), orderBy('created_at', 'desc'), limit(100));
+      const snap = await getDocs(q);
+      if (snap.empty) return;
 
-      if (error) throw error;
-      if (!data) return;
+      const msgs: any[] = [];
+      snap.forEach(docSnap => {
+        const d = docSnap.data();
+        if (d.sender_id === currentUser || d.receiver_id === currentUser) {
+          msgs.push(d);
+        }
+      });
 
-      // Handle signaling sequentially in chronological order
-      const orderedData = [...data].reverse();
+      const orderedData = msgs.reverse();
       for (const msg of orderedData) {
         const txt = msg.text || '';
         if (txt.includes(callId)) {
@@ -355,17 +347,13 @@ export default function VoiceCallOverlay({
     }
   };
 
-  // Fetch partner's custom status on mount
+  // Fetch partner's custom status on mount from Firestore
   useEffect(() => {
     const fetchPartnerStatus = async () => {
       try {
-        const { data, error } = await supabase
-          .from('fastsend_profiles')
-          .select('custom_status')
-          .eq('username', partnerName)
-          .single();
-        if (data && data.custom_status) {
-          setPartnerCustomStatus(data.custom_status);
+        const partnerSnap = await getDoc(doc(db, 'fastsend_profiles', partnerName));
+        if (partnerSnap.exists() && partnerSnap.data().custom_status) {
+          setPartnerCustomStatus(partnerSnap.data().custom_status);
         }
       } catch (e) {
         console.warn('Error fetching partner status:', e);
@@ -378,25 +366,19 @@ export default function VoiceCallOverlay({
   useEffect(() => {
     playSoundEffect('ring');
 
-    // Subscribe to instantaneous Supabase Realtime signaling broadcast
-    const channelName = `webrtc_signaling_${callId}`;
-    const rtcChannel = supabase.channel(channelName, {
-      config: {
-        broadcast: { self: false }
-      }
-    });
-    rtcChannelRef.current = rtcChannel;
-
-    rtcChannel
-      .on('broadcast', { event: 'signal' }, ({ payload }) => {
-        if (payload && payload.text) {
-          console.log('Received Realtime WebRTC signal broadcast:', payload.text);
-          handleIncomingSignal(payload.text);
+    // Subscribe to real-time Firestore signaling listener
+    const qSignal = query(collection(db, 'fastsend_messages'), orderBy('created_at', 'desc'), limit(30));
+    const unsubscribeSnapshot = onSnapshot(qSignal, (snapshot) => {
+      snapshot.docChanges().forEach((change) => {
+        if (change.type === 'added') {
+          const data = change.doc.data();
+          const txt = data.text || '';
+          if (txt.includes(callId)) {
+            handleIncomingSignal(txt);
+          }
         }
-      })
-      .subscribe((subStatus) => {
-        console.log(`Realtime WebRTC signaling subscription status for ${channelName}:`, subStatus);
       });
+    }, (err) => console.warn('Signal snapshot error:', err));
 
     // Poll every 1.5 seconds as a robust fallback
     pollIntervalRef.current = setInterval(pollCallStatus, 1500);
@@ -423,13 +405,10 @@ export default function VoiceCallOverlay({
 
     return () => {
       stopRingSound();
+      unsubscribeSnapshot();
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
       if (timerRef.current) clearInterval(timerRef.current);
       stopMicrophoneCapture();
-      if (rtcChannelRef.current) {
-        supabase.removeChannel(rtcChannelRef.current);
-        rtcChannelRef.current = null;
-      }
       if (peerConnectionRef.current) {
         try {
           peerConnectionRef.current.close();

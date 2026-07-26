@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { supabase, SUPABASE_URL } from './lib/supabase';
+import { db } from './lib/firebase';
+import { collection, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, query, where, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import { Message, Profile, UserAccount, Group } from './types';
 import ChatRoom from './components/ChatRoom';
 import UserProfileModal from './components/UserProfileModal';
 import NotificationBanner from './components/NotificationBanner';
-import SupabaseSetupModal from './components/SupabaseSetupModal';
 import KnockKnockLogo from './components/KnockKnockLogo';
 import ThemeCustomizerModal from './components/ThemeCustomizerModal';
 import VoiceCallOverlay from './components/VoiceCallOverlay';
@@ -131,6 +131,7 @@ export default function App() {
   const usersListRef = useRef<Profile[]>([]);
   const groupsListRef = useRef<Group[]>([]);
   const activeChatIdRef = useRef<string>('');
+  const messagesChannelRef = useRef<any>(null);
 
   // Ref to track active background live-location watches
   const bgWatchesRef = useRef<Record<string, number>>({});
@@ -173,18 +174,17 @@ export default function App() {
           let msgId = initialMsgId;
 
           if (!msgId) {
-            // Locate the original message record in Supabase to update it
-            const { data: lastMsgs } = await supabase
-              .from('fastsend_messages')
-              .select('id')
-              .eq('sender_id', currentUser)
-              .eq('receiver_id', receiverId)
-              .like('text', `LIVE_LOCATION:${watchId}:%`)
-              .order('created_at', { ascending: false })
-              .limit(1);
+            const q = query(
+              collection(db, 'fastsend_messages'),
+              where('sender_id', '==', currentUser),
+              where('receiver_id', '==', receiverId),
+              orderBy('created_at', 'desc'),
+              limit(1)
+            );
+            const snap = await getDocs(q);
 
-            if (lastMsgs && lastMsgs.length > 0) {
-              msgId = lastMsgs[0].id;
+            if (!snap.empty) {
+              msgId = snap.docs[0].id;
               
               // Cache message ID in localStorage for faster subsequent updates
               const currentWatches = JSON.parse(localStorage.getItem('fastsend_bg_watches') || '[]');
@@ -197,10 +197,9 @@ export default function App() {
           }
 
           if (msgId) {
-            await supabase
-              .from('fastsend_messages')
-              .update({ text: `LIVE_LOCATION:${watchId}:${lat}:${lng}:active` })
-              .eq('id', msgId);
+            await setDoc(doc(db, 'fastsend_messages', msgId), {
+              text: `LIVE_LOCATION:${watchId}:${lat}:${lng}:active`
+            }, { merge: true });
           }
         } catch (err) {
           console.warn('Background live location update error:', err);
@@ -232,32 +231,31 @@ export default function App() {
       console.error('Error removing watch from localStorage:', e);
     }
 
-    // Update state to stopped in Supabase
+    // Update state to stopped in Firestore
     try {
       let msgId = messageId;
       if (!msgId) {
-        const { data: lastMsgs } = await supabase
-          .from('fastsend_messages')
-          .select('id')
-          .eq('sender_id', currentUser || '')
-          .eq('receiver_id', receiverId)
-          .like('text', `LIVE_LOCATION:${watchId}:%`)
-          .order('created_at', { ascending: false })
-          .limit(1);
+        const q = query(
+          collection(db, 'fastsend_messages'),
+          where('sender_id', '==', currentUser || ''),
+          where('receiver_id', '==', receiverId),
+          orderBy('created_at', 'desc'),
+          limit(1)
+        );
+        const snap = await getDocs(q);
 
-        if (lastMsgs && lastMsgs.length > 0) {
-          msgId = lastMsgs[0].id;
+        if (!snap.empty) {
+          msgId = snap.docs[0].id;
         }
       }
 
       if (msgId) {
-        await supabase
-          .from('fastsend_messages')
-          .update({ text: `LIVE_LOCATION:${watchId}:${lat}:${lng}:stopped` })
-          .eq('id', msgId);
+        await setDoc(doc(db, 'fastsend_messages', msgId), {
+          text: `LIVE_LOCATION:${watchId}:${lat}:${lng}:stopped`
+        }, { merge: true });
       }
     } catch (err) {
-      console.error('Error finalising live location message in Supabase:', err);
+      console.error('Error finalising live location message:', err);
     }
   };
 
@@ -315,33 +313,13 @@ export default function App() {
       setCurrentUserApproved(true);
     }
     try {
-      const { data, error } = await supabase
-        .from('fastsend_profiles')
-        .select('avatar_url, is_approved')
-        .eq('username', currentUser)
-        .single();
-
-      if (error) {
-        // Fallback for older database schemas lacking is_approved column
-        if (error.code === '42703' || error.message?.includes('column "is_approved" does not exist')) {
-          const { data: fallbackData } = await supabase
-            .from('fastsend_profiles')
-            .select('avatar_url')
-            .eq('username', currentUser)
-            .single();
-          if (fallbackData) {
-            setCurrentUserAvatar(fallbackData.avatar_url);
-            localStorage.setItem('fastsend_avatar', fallbackData.avatar_url || '');
-          }
-          setCurrentUserApproved(true);
-          return;
+      const snap = await getDoc(doc(db, 'fastsend_profiles', currentUser));
+      if (snap.exists()) {
+        const data = snap.data();
+        if (data.avatar_url) {
+          setCurrentUserAvatar(data.avatar_url);
+          localStorage.setItem('fastsend_avatar', data.avatar_url || '');
         }
-        throw error;
-      }
-
-      if (data) {
-        setCurrentUserAvatar(data.avatar_url);
-        localStorage.setItem('fastsend_avatar', data.avatar_url || '');
         if (currentUser.toLowerCase() === 'hany') {
           setCurrentUserApproved(true);
         } else {
@@ -412,18 +390,18 @@ export default function App() {
 
     const checkIncomingCalls = async () => {
       try {
-        const { data, error } = await supabase
-          .from('fastsend_messages')
-          .select('*')
-          .eq('receiver_id', currentUser)
-          .order('created_at', { ascending: false })
-          .limit(6);
+        const q = query(
+          collection(db, 'fastsend_messages'),
+          where('receiver_id', '==', currentUser),
+          orderBy('created_at', 'desc'),
+          limit(6)
+        );
+        const snap = await getDocs(q);
 
-        if (error) throw error;
-        if (data && data.length > 0) {
-          // Look for any CALL_INITIATED message created in the last 20 seconds
+        if (!snap.empty) {
           const now = new Date().getTime();
-          for (const msg of data) {
+          snap.forEach((docSnap) => {
+            const msg = docSnap.data();
             const msgTime = new Date(msg.created_at).getTime();
             if (now - msgTime < 20000 && msg.text && msg.text.startsWith('CALL_INITIATED:')) {
               const parts = msg.text.split(':');
@@ -440,10 +418,9 @@ export default function App() {
                 });
                 playChimeSound();
                 triggerIncomingCallNotification(caller, callId);
-                break;
               }
             }
-          }
+          });
         }
       } catch (err) {
         console.warn('Error checking incoming calls:', err);
@@ -462,35 +439,24 @@ export default function App() {
     // Update status to online immediately on startup
     const sendHeartbeat = async () => {
       try {
-        await supabase
-          .from('fastsend_profiles')
-          .update({
-            status: 'online',
-            last_seen: new Date().toISOString()
-          })
-          .eq('username', currentUser);
+        await setDoc(doc(db, 'fastsend_profiles', currentUser), {
+          status: 'online',
+          last_seen: new Date().toISOString()
+        }, { merge: true });
       } catch (err: any) {
-        const errMsg = err?.message || String(err);
-        if (errMsg.includes('Failed to fetch') || !navigator.onLine) {
-          console.warn('Heartbeat update skipped (offline / network status):', errMsg);
-        } else {
-          console.error('Heartbeat update failed:', errMsg);
-        }
+        console.warn('Heartbeat update note:', err);
       }
     };
 
     sendHeartbeat();
     const interval = setInterval(sendHeartbeat, 10000); // Heartbeat every 10 seconds
 
-    // Set offline on tab closure or unmount
     const setOffline = () => {
-      // Using keep-alive or beacon is ideal, but standard update is best effort
-      const data = JSON.stringify({ status: 'offline', last_seen: new Date().toISOString(), is_typing: false });
-      // Since supabase client might unmount, we trigger a direct fetch call if possible
-      navigator.sendBeacon(
-        `${SUPABASE_URL}/rest/v1/fastsend_profiles?username=eq.${currentUser}`,
-        data
-      );
+      setDoc(doc(db, 'fastsend_profiles', currentUser), {
+        status: 'offline',
+        last_seen: new Date().toISOString(),
+        is_typing: false
+      }, { merge: true }).catch(() => {});
     };
 
     window.addEventListener('beforeunload', setOffline);
@@ -504,26 +470,13 @@ export default function App() {
   // 2. FETCH CONTACTS & USERS
   const fetchProfiles = async () => {
     try {
-      const { data, error } = await supabase
-        .from('fastsend_profiles')
-        .select('*')
-        .order('username', { ascending: true });
-
-      if (error) {
-        if (
-          error.code === '42P01' || 
-          error.code === '42501' || 
-          error.message?.includes('does not exist') || 
-          error.message?.includes('row-level security') ||
-          error.message?.includes('policy')
-        ) {
-          setShowSetupModal(true);
-          setDbErrorDetails(error.message);
-        }
-        throw error;
-      }
-
-      setUsersList(data || []);
+      const q = query(collection(db, 'fastsend_profiles'), orderBy('username', 'asc'));
+      const snap = await getDocs(q);
+      const list: Profile[] = [];
+      snap.forEach((docSnap) => {
+        list.push(docSnap.data() as Profile);
+      });
+      setUsersList(list);
     } catch (err: any) {
       console.warn('Error fetching profiles:', err);
     }
@@ -532,33 +485,21 @@ export default function App() {
   const fetchGroups = async () => {
     if (!currentUser) return;
     try {
-      const { data, error } = await supabase
-        .from('fastsend_groups')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const q = query(collection(db, 'fastsend_groups'), orderBy('created_at', 'desc'));
+      const snap = await getDocs(q);
+      const list: Group[] = [];
+      const formattedUser = (currentUser || '').toLowerCase();
 
-      if (error) {
-        if (
-          error.code === '42P01' || 
-          error.code === '42501' ||
-          error.message?.includes('does not exist') || 
-          error.message?.includes('row-level security') ||
-          error.message?.includes('policy')
-        ) {
-          setShowSetupModal(true);
-          setDbErrorDetails(error.message);
-          return; // Suppress error if table doesn't exist or needs policy setup
+      snap.forEach((docSnap) => {
+        const g = docSnap.data() as Group;
+        if (g && g.members && g.members.split(',').map(m => (m || '').trim().toLowerCase()).includes(formattedUser)) {
+          list.push(g);
         }
-        throw error;
-      }
-
-      const formattedUser = currentUser.toLowerCase();
-      const filtered = (data || []).filter((g: Group) => {
-        return g.members.split(',').map(m => m.trim().toLowerCase()).includes(formattedUser);
       });
-      setGroupsList(filtered);
+
+      setGroupsList(list);
     } catch (err) {
-      console.warn('Error fetching groups (the database may need setup/update):', err);
+      console.warn('Error fetching groups:', err);
     }
   };
 
@@ -567,14 +508,12 @@ export default function App() {
     if (!currentUser || !partnerName) return;
     const callId = `call_${Date.now()}`;
     try {
-      await supabase
-        .from('fastsend_messages')
-        .insert({
-          sender_id: currentUser,
-          receiver_id: partnerName,
-          text: `CALL_INITIATED:${callId}:${currentUser}:${partnerName}`,
-          created_at: new Date().toISOString()
-        });
+      await addDoc(collection(db, 'fastsend_messages'), {
+        sender_id: currentUser,
+        receiver_id: partnerName,
+        text: `CALL_INITIATED:${callId}:${currentUser}:${partnerName}`,
+        created_at: new Date().toISOString()
+      });
 
       setActiveCall({
         id: callId,
@@ -594,39 +533,55 @@ export default function App() {
       return;
     }
     try {
-      let query = supabase
-        .from('fastsend_messages')
-        .select('*');
+      let fetchedData: Message[] = [];
 
       if (chatId === 'global') {
-        query = query.eq('receiver_id', 'global');
+        const q = query(collection(db, 'fastsend_messages'), where('receiver_id', '==', 'global'), orderBy('created_at', 'asc'));
+        const snap = await getDocs(q);
+        snap.forEach((d) => fetchedData.push({ id: d.id, ...d.data() } as Message));
       } else if (chatId.startsWith('group_')) {
-        query = query.eq('receiver_id', chatId);
+        const q = query(collection(db, 'fastsend_messages'), where('receiver_id', '==', chatId), orderBy('created_at', 'asc'));
+        const snap = await getDocs(q);
+        snap.forEach((d) => fetchedData.push({ id: d.id, ...d.data() } as Message));
       } else {
-        query = query.or(
-          `and(sender_id.eq."${currentUser}",receiver_id.eq."${chatId}"),and(sender_id.eq."${chatId}",receiver_id.eq."${currentUser}")`
-        );
+        const q = query(collection(db, 'fastsend_messages'), orderBy('created_at', 'asc'));
+        const snap = await getDocs(q);
+        snap.forEach((d) => {
+          const m = { id: d.id, ...d.data() } as Message;
+          if (
+            (m.sender_id === currentUser && m.receiver_id === chatId) ||
+            (m.sender_id === chatId && m.receiver_id === currentUser)
+          ) {
+            fetchedData.push(m);
+          }
+        });
       }
 
-      const { data, error } = await query.order('created_at', { ascending: true });
+      if (chatId !== activeChatIdRef.current) return;
 
-      if (error) throw error;
-
-      if (chatId !== activeChatIdRef.current) {
-        console.log('Skipping stale fetch messages result for', chatId);
-        return;
-      }
-
-      if (data) {
-        setMessages(data);
-        if (data.length > 0) {
-          lastMessageTimeRef.current = data[data.length - 1].created_at;
-        }
-      } else {
-        setMessages([]);
+      setMessages(fetchedData);
+      if (fetchedData.length > 0) {
+        lastMessageTimeRef.current = fetchedData[fetchedData.length - 1].created_at;
       }
     } catch (err: any) {
       console.warn('Error fetching messages:', err?.message || err);
+    }
+  };
+
+  // 3.4 MARK MESSAGES AS DELIVERED
+  const markMessagesAsDelivered = async (chatId: string) => {
+    if (!currentUser || !chatId || chatId === 'global') return;
+    try {
+      const q = query(collection(db, 'fastsend_messages'), where('receiver_id', '==', currentUser));
+      const snap = await getDocs(q);
+      snap.forEach(async (d) => {
+        const m = d.data();
+        if (m.sender_id === chatId && !m.is_delivered) {
+          await setDoc(doc(db, 'fastsend_messages', d.id), { is_delivered: true }, { merge: true });
+        }
+      });
+    } catch (e) {
+      // Ignore
     }
   };
 
@@ -634,26 +589,14 @@ export default function App() {
   const markMessagesAsRead = async (chatId: string) => {
     if (!currentUser || !chatId || chatId === 'global') return;
     try {
-      let query = supabase
-        .from('fastsend_messages')
-        .update({ is_read: true });
-
-      if (chatId.startsWith('group_')) {
-        query = query
-          .eq('receiver_id', chatId)
-          .neq('sender_id', currentUser)
-          .eq('is_read', false);
-      } else {
-        query = query
-          .eq('sender_id', chatId)
-          .eq('receiver_id', currentUser)
-          .eq('is_read', false);
-      }
-
-      const { error } = await query;
-      if (error) {
-        console.warn('Could not mark messages as read:', error.message);
-      }
+      const q = query(collection(db, 'fastsend_messages'), where('receiver_id', '==', currentUser));
+      const snap = await getDocs(q);
+      snap.forEach(async (d) => {
+        const m = d.data();
+        if (m.sender_id === chatId && !m.is_read) {
+          await setDoc(doc(db, 'fastsend_messages', d.id), { is_read: true, is_delivered: true }, { merge: true });
+        }
+      });
     } catch (e) {
       console.warn('Failed to mark messages as read:', e);
     }
@@ -664,6 +607,7 @@ export default function App() {
     if (currentUser) {
       lastMessageTimeRef.current = '1970-01-01T00:00:00.000Z'; // Reset tracking on chat change
       fetchMessages(activeChatId);
+      markMessagesAsDelivered(activeChatId);
       markMessagesAsRead(activeChatId);
 
       // Clear unread count for the newly activated conversation
@@ -699,269 +643,158 @@ export default function App() {
     }
   }, [activeChatId, currentUser, usersList, groupsList]);
 
-  // Periodic Polling + Real-time fallback (Ensures 100% sync reliability in all environments)
+  // 3.6 REAL-TIME FIRESTORE SUBSCRIPTIONS & POLLING
   useEffect(() => {
     if (!currentUser) return;
 
     fetchProfiles();
     fetchGroups();
-    
-    const intervalProfiles = setInterval(() => {
-      fetchProfiles();
-      fetchGroups();
-    }, 5000); // Refresh users and groups every 5s
 
-    // Message Polling Fallback (highly optimized to fetch only NEW deltas since last message)
-    const pollNewMessages = async () => {
-      const currentChatId = activeChatId;
-      if (!currentChatId) return;
-      try {
-        let query = supabase
-          .from('fastsend_messages')
-          .select('*')
-          .gt('created_at', lastMessageTimeRef.current);
+    const handleIncomingMessage = (newMsg: Message) => {
+      if (!newMsg || !newMsg.id) return;
+      const currentActiveChatId = activeChatIdRef.current;
 
-        if (currentChatId === 'global') {
-          query = query.eq('receiver_id', 'global');
-        } else if (currentChatId.startsWith('group_')) {
-          query = query.eq('receiver_id', currentChatId);
-        } else {
-          query = query.or(
-            `and(sender_id.eq."${currentUser}",receiver_id.eq."${currentChatId}"),and(sender_id.eq."${currentChatId}",receiver_id.eq."${currentUser}")`
-          );
-        }
+      // Real-time call signaling interceptor
+      if (newMsg.text && newMsg.text.startsWith('CALL_INITIATED:')) {
+        const parts = newMsg.text.split(':');
+        const callId = parts[1];
+        const caller = parts[2];
+        const receiver = parts[3];
 
-        const { data, error } = await query.order('created_at', { ascending: true });
-
-        if (error) throw error;
-
-        // Skip applying results if the user switched chat room while request was in-flight
-        if (currentChatId !== activeChatIdRef.current) return;
-
-        if (data && data.length > 0) {
-          setMessages((prev) => {
-            const combined = [...prev];
-            data.forEach((newMsg) => {
-              if (!combined.some((m) => m.id === newMsg.id)) {
-                combined.push(newMsg);
-              }
-            });
-            return combined;
+        if (receiver === currentUser && !endedCallsRef.current.has(callId)) {
+          setActiveCall({
+            id: callId,
+            partner: caller,
+            role: 'receiver',
+            status: 'ringing'
           });
-          lastMessageTimeRef.current = data[data.length - 1].created_at;
+          playChimeSound();
 
-          // If there are incoming messages from the current partner, mark them as read
-          const hasIncoming = data.some(m => m.sender_id === currentChatId);
-          if (hasIncoming) {
-            markMessagesAsRead(currentChatId);
+          if ('Notification' in window && Notification.permission === 'granted') {
+            try {
+              const sysNotification = new Notification(`Knock Knock • مكالمة واردة من ${caller}`, {
+                body: `لديك مكالمة صوتية حية جديدة من ${caller}. اضغط هنا لفتح التطبيق والرد!`,
+                icon: '/src/assets/images/knock_knock_logo_1784081776552.jpg',
+                tag: `call_${callId}`,
+                requireInteraction: true
+              });
+
+              sysNotification.onclick = () => {
+                window.focus();
+              };
+            } catch (e) {
+              console.error('Failed to trigger native Notification for call:', e);
+            }
           }
+
+          return;
         }
-      } catch (err: any) {
-        const errMsg = err?.message || err?.details || String(err);
-        if (errMsg.includes('Failed to fetch') || !navigator.onLine) {
-          console.warn('Skipped polling due to offline / network status:', errMsg);
-        } else {
-          console.error('Error polling new messages:', errMsg);
+      }
+
+      // Verify if this message is relevant to the active chat
+      const isGlobalMsg = newMsg.receiver_id === 'global' && currentActiveChatId === 'global';
+      const isGroupMsg = newMsg.receiver_id.startsWith('group_') && currentActiveChatId === newMsg.receiver_id;
+      const isDirectMsg =
+        (newMsg.sender_id === currentUser && newMsg.receiver_id === currentActiveChatId) ||
+        (newMsg.sender_id === currentActiveChatId && newMsg.receiver_id === currentUser);
+
+      if (isGlobalMsg || isGroupMsg || isDirectMsg) {
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === newMsg.id)) return prev;
+          return [...prev, newMsg];
+        });
+
+        if (newMsg.created_at > lastMessageTimeRef.current) {
+          lastMessageTimeRef.current = newMsg.created_at;
+        }
+
+        if (newMsg.sender_id !== currentUser) {
+          markMessagesAsDelivered(currentActiveChatId);
+          markMessagesAsRead(currentActiveChatId);
+        }
+      } else if (newMsg.receiver_id === currentUser || newMsg.receiver_id.startsWith('group_')) {
+        markMessagesAsDelivered(newMsg.sender_id);
+      }
+
+      // Trigger mobile/in-app notification banner
+      if (newMsg.sender_id !== currentUser) {
+        playChimeSound();
+
+        const inActiveView =
+          (newMsg.receiver_id === 'global' && currentActiveChatId === 'global') ||
+          (newMsg.receiver_id.startsWith('group_') && currentActiveChatId === newMsg.receiver_id) ||
+          (newMsg.receiver_id === currentUser && currentActiveChatId === newMsg.sender_id);
+
+        if (!inActiveView) {
+          const sender = usersListRef.current.find((u) => u.username === newMsg.sender_id);
+
+          let senderLabel = newMsg.sender_id;
+          let targetChatId = newMsg.sender_id;
+
+          if (newMsg.receiver_id.startsWith('group_')) {
+            const groupObj = groupsListRef.current.find((g) => g.id === newMsg.receiver_id);
+            senderLabel = `${newMsg.sender_id} @ ${groupObj?.name || 'مجموعة'}`;
+            targetChatId = newMsg.receiver_id;
+          } else if (newMsg.receiver_id === 'global') {
+            senderLabel = `${newMsg.sender_id} @ الدردشة العامة`;
+            targetChatId = 'global';
+          }
+
+          setNotification({
+            senderName: senderLabel,
+            senderAvatar: sender?.avatar_url || null,
+            messageText: newMsg.text || 'أرسل لك مرفقاً',
+            isVoice: !!newMsg.voice_url,
+            isFile: !!newMsg.file_url,
+            chatId: targetChatId,
+          });
+
+          setUnreadChats((prev) => ({
+            ...prev,
+            [targetChatId]: (prev[targetChatId] || 0) + 1,
+          }));
         }
       }
     };
 
-    const intervalMessages = setInterval(pollNewMessages, 3000); // Check for new messages every 3s
+    // Firestore real-time listener for fastsend_messages
+    const messagesQuery = query(
+      collection(db, 'fastsend_messages'),
+      orderBy('created_at', 'asc')
+    );
+
+    const unsubMessages = onSnapshot(messagesQuery, (snapshot) => {
+      snapshot.docChanges().forEach((change) => {
+        const msg = { id: change.doc.id, ...change.doc.data() } as Message;
+        if (change.type === 'added') {
+          handleIncomingMessage(msg);
+        } else if (change.type === 'modified') {
+          setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...msg } : m)));
+        } else if (change.type === 'removed') {
+          setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+        }
+      });
+    }, (err) => console.warn('Firestore messages subscription error:', err));
+
+    // Firestore real-time listener for fastsend_profiles
+    const unsubProfiles = onSnapshot(collection(db, 'fastsend_profiles'), (snapshot) => {
+      const profiles: Profile[] = [];
+      snapshot.forEach((docSnap) => {
+        profiles.push(docSnap.data() as Profile);
+      });
+      setUsersList(profiles);
+      fetchMyProfile();
+    }, (err) => console.warn('Firestore profiles subscription error:', err));
+
+    // Firestore real-time listener for fastsend_groups
+    const unsubGroups = onSnapshot(collection(db, 'fastsend_groups'), () => {
+      fetchGroups();
+    }, (err) => console.warn('Firestore groups subscription error:', err));
 
     return () => {
-      clearInterval(intervalProfiles);
-      clearInterval(intervalMessages);
-    };
-  }, [currentUser, activeChatId]);
-
-  // Real-time Supabase Event Listener (WebSockets)
-  useEffect(() => {
-    if (!currentUser) return;
-
-    // Listen to ALL inserts & deletes on fastsend_messages
-    const messagesChannel = supabase
-      .channel('realtime_chats')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'fastsend_messages' },
-        (payload) => {
-          const newMsg = payload.new as Message;
-          const currentActiveChatId = activeChatIdRef.current;
-          
-          // Real-time call signaling interceptor
-          if (newMsg.text && newMsg.text.startsWith('CALL_INITIATED:')) {
-            const parts = newMsg.text.split(':');
-            const callId = parts[1];
-            const caller = parts[2];
-            const receiver = parts[3];
-            
-            if (receiver === currentUser && !endedCallsRef.current.has(callId)) {
-              setActiveCall({
-                id: callId,
-                partner: caller,
-                role: 'receiver',
-                status: 'ringing'
-              });
-              playChimeSound();
-
-              // Trigger native browser notification
-              if ('Notification' in window && Notification.permission === 'granted') {
-                try {
-                  const sysNotification = new Notification(`Knock Knock • مكالمة واردة من ${caller}`, {
-                    body: `لديك مكالمة صوتية حية جديدة من ${caller}. اضغط هنا لفتح التطبيق والرد!`,
-                    icon: '/src/assets/images/knock_knock_logo_1784081776552.jpg',
-                    tag: `call_${callId}`,
-                    requireInteraction: true
-                  });
-
-                  sysNotification.onclick = () => {
-                    window.focus();
-                  };
-                } catch (e) {
-                  console.error('Failed to trigger native Notification for call:', e);
-                }
-              }
-
-              return; // Do not render signaling commands in standard chat message list
-            }
-          }
-          
-          // Verify if this message is relevant to the active chat
-          const isGlobalMsg = newMsg.receiver_id === 'global' && currentActiveChatId === 'global';
-          const isGroupMsg = newMsg.receiver_id.startsWith('group_') && currentActiveChatId === newMsg.receiver_id;
-          const isDirectMsg = 
-            (newMsg.sender_id === currentUser && newMsg.receiver_id === currentActiveChatId) ||
-            (newMsg.sender_id === currentActiveChatId && newMsg.receiver_id === currentUser);
-
-          if (isGlobalMsg || isGroupMsg || isDirectMsg) {
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === newMsg.id)) return prev;
-              return [...prev, newMsg];
-            });
-            // Update last timestamp
-            if (newMsg.created_at > lastMessageTimeRef.current) {
-              lastMessageTimeRef.current = newMsg.created_at;
-            }
-
-            // Mark incoming messages as read if they are in the active chat and sent by other user
-            if (newMsg.sender_id !== currentUser) {
-              markMessagesAsRead(currentActiveChatId);
-            }
-          }
-
-          // Trigger mobile/in-app notification banner
-          if (newMsg.sender_id !== currentUser) {
-            // Always play chime sound for incoming messages from others
-            playChimeSound();
-
-            // Only notify if message is NOT in the currently active view
-            const inActiveView = 
-              (newMsg.receiver_id === 'global' && currentActiveChatId === 'global') ||
-              (newMsg.receiver_id.startsWith('group_') && currentActiveChatId === newMsg.receiver_id) ||
-              (newMsg.receiver_id === currentUser && currentActiveChatId === newMsg.sender_id);
-
-            if (!inActiveView) {
-              const sender = usersListRef.current.find((u) => u.username === newMsg.sender_id);
-              
-              let senderLabel = newMsg.sender_id;
-              let targetChatId = newMsg.sender_id;
-
-              if (newMsg.receiver_id.startsWith('group_')) {
-                const groupObj = groupsListRef.current.find(g => g.id === newMsg.receiver_id);
-                senderLabel = `${newMsg.sender_id} @ ${groupObj?.name || 'مجموعة'}`;
-                targetChatId = newMsg.receiver_id;
-              } else if (newMsg.receiver_id === 'global') {
-                senderLabel = `${newMsg.sender_id} @ الدردشة العامة`;
-                targetChatId = 'global';
-              }
-
-              setNotification({
-                senderName: senderLabel,
-                senderAvatar: sender?.avatar_url || null,
-                messageText: newMsg.text || 'أرسل لك مرفقاً',
-                isVoice: !!newMsg.voice_url,
-                isFile: !!newMsg.file_url,
-                chatId: targetChatId,
-              });
-
-              // Increment unread count
-              setUnreadChats((prev) => ({
-                ...prev,
-                [targetChatId]: (prev[targetChatId] || 0) + 1,
-              }));
-            }
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'fastsend_messages' },
-        (payload) => {
-          const deletedId = (payload.old as any).id;
-          setMessages((prev) => prev.filter((m) => m.id !== deletedId));
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'fastsend_messages' },
-        (payload) => {
-          const updatedMsg = payload.new as Message;
-          setMessages((prev) =>
-            prev.map((m) => (m.id === updatedMsg.id ? { ...m, ...updatedMsg } : m))
-          );
-        }
-      )
-      .subscribe();
-
-    // Listen to changes in fastsend_profiles (status, avatars, typing indicators)
-    const profilesChannel = supabase
-      .channel('realtime_profiles')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'fastsend_profiles' },
-        (payload) => {
-          console.log('Real-time profile change detected:', payload);
-          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-            const updatedProfile = payload.new as Profile;
-            setUsersList((prev) => {
-              const exists = prev.some((u) => u.username === updatedProfile.username);
-              if (exists) {
-                return prev.map((u) => u.username === updatedProfile.username ? { ...u, ...updatedProfile } : u);
-              } else {
-                return [...prev, updatedProfile];
-              }
-            });
-            if (updatedProfile.username === currentUser) {
-              fetchMyProfile();
-            }
-          } else if (payload.eventType === 'DELETE') {
-            const oldProfile = payload.old as Profile;
-            setUsersList((prev) => prev.filter((u) => u.username !== oldProfile.username));
-          } else {
-            // Fallback for other event types
-            fetchProfiles();
-            fetchMyProfile();
-          }
-        }
-      )
-      .subscribe();
-
-    // Listen to changes in fastsend_groups
-    const groupsChannel = supabase
-      .channel('realtime_groups')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'fastsend_groups' },
-        () => {
-          fetchGroups();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(messagesChannel);
-      supabase.removeChannel(profilesChannel);
-      supabase.removeChannel(groupsChannel);
+      unsubMessages();
+      unsubProfiles();
+      unsubGroups();
     };
   }, [currentUser]);
 
@@ -1037,27 +870,16 @@ export default function App() {
 
     try {
       if (authMode === 'login') {
-        // Fetch user matching credentials
-        const { data, error } = await supabase
-          .from('fastsend_profiles')
-          .select('*')
-          .eq('username', formattedUsername)
-          .single();
+        const docRef = doc(db, 'fastsend_profiles', formattedUsername);
+        const docSnap = await getDoc(docRef);
 
-        if (error) {
-          if (error.code === 'PGRST116') { // No rows returned
-            setAuthError('اسم المستخدم غير مسجل، يرجى التبديل لإنشاء حساب جديد.');
-          } else if (error.code === '42P01' || error.message?.includes('does not exist')) {
-            setShowSetupModal(true);
-            setDbErrorDetails(error.message);
-            setAuthError('قاعدة البيانات غير مهيأة بعد. يرجى تهيئتها أولاً.');
-          } else {
-            setAuthError(`حدث خطأ أثناء البحث: ${error.message}`);
-          }
+        if (!docSnap.exists()) {
+          setAuthError('اسم المستخدم غير مسجل، يرجى التبديل لإنشاء حساب جديد.');
           setAuthLoading(false);
           return;
         }
 
+        const data = docSnap.data();
         if (data.password !== password) {
           setAuthError('كلمة المرور المدخلة غير صحيحة، يرجى المحاولة مرة أخرى.');
           setAuthLoading(false);
@@ -1067,88 +889,41 @@ export default function App() {
         const isHany = formattedUsername === 'hany';
         const isApproved = isHany || (data.is_approved !== false);
 
-        // Successfully authenticated
         localStorage.setItem('fastsend_username', data.username);
         localStorage.setItem('fastsend_avatar', data.avatar_url || '');
         setCurrentUser(data.username);
         setCurrentUserAvatar(data.avatar_url);
         setCurrentUserApproved(isApproved);
 
-        // Update database to Online
-        await supabase
-          .from('fastsend_profiles')
-          .update({ status: 'online', last_seen: new Date().toISOString() })
-          .eq('username', data.username);
+        await setDoc(docRef, { status: 'online', last_seen: new Date().toISOString() }, { merge: true });
 
       } else {
         // Registration Mode
-        // Check if username already exists
-        const { data: existingUser, error: checkError } = await supabase
-          .from('fastsend_profiles')
-          .select('username')
-          .eq('username', formattedUsername)
-          .maybeSingle();
+        const docRef = doc(db, 'fastsend_profiles', formattedUsername);
+        const docSnap = await getDoc(docRef);
 
-        if (checkError && checkError.code !== '42P01') {
-          throw checkError;
-        }
-
-        if (existingUser) {
+        if (docSnap.exists()) {
           setAuthError('اسم المستخدم هذا محجوز مسبقاً، يرجى اختيار اسم مستخدم آخر.');
           setAuthLoading(false);
           return;
         }
 
-        // Create new user profile in database
         const isHany = formattedUsername === 'hany';
         const defaultAvatar = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80';
-        
-        const payload: any = {
+
+        const payload = {
           username: formattedUsername,
           password: password,
           avatar_url: defaultAvatar,
           status: 'online',
           last_seen: new Date().toISOString(),
           is_approved: isHany,
-          email: emailInput.trim() || null
+          email: emailInput.trim() || null,
+          created_at: new Date().toISOString()
         };
 
-        let { error: insertError } = await supabase
-          .from('fastsend_profiles')
-          .insert(payload);
+        await setDoc(docRef, payload);
 
-        if (insertError) {
-          const errMsg = insertError.message || '';
-          if (insertError.code === '42703' || errMsg.includes('column') || errMsg.includes('is_approved') || errMsg.includes('email') || errMsg.includes('does not exist')) {
-            console.warn('Retrying user registration with core columns only...', insertError);
-            const { error: retryError } = await supabase
-              .from('fastsend_profiles')
-              .insert({
-                username: formattedUsername,
-                password: password,
-                avatar_url: defaultAvatar,
-                status: 'online',
-                last_seen: new Date().toISOString()
-              });
-            insertError = retryError;
-          }
-        }
-
-        if (insertError) {
-          if (
-            insertError.code === '42P01' || 
-            insertError.code === '42501' ||
-            insertError.message?.includes('does not exist') ||
-            insertError.message?.includes('row-level security') ||
-            insertError.message?.includes('policy')
-          ) {
-            setShowSetupModal(true);
-            setDbErrorDetails(insertError.message);
-          }
-          throw insertError;
-        }
-
-        // Store session
         localStorage.setItem('fastsend_username', formattedUsername);
         localStorage.setItem('fastsend_avatar', defaultAvatar);
         setCurrentUser(formattedUsername);
@@ -1157,24 +932,7 @@ export default function App() {
       }
     } catch (err: any) {
       console.error('Authentication error:', err);
-      
-      let customMsg = err.message || 'فشل الاتصال بخوادم Supabase. يرجى مراجعة إعدادات الشبكة.';
-      
-      if (
-        err.code === '42501' || 
-        err.message?.includes('row-level security') || 
-        err.message?.includes('policy')
-      ) {
-        customMsg = 'خطأ في صلاحيات قاعدة البيانات (RLS). يرجى الضغط على زر تهيئة قاعدة البيانات في الأعلى، ثم نسخ الكود ولصقه وتشغيله في Supabase SQL Editor لتفعيل التسجيل فورا!';
-        setShowSetupModal(true);
-        setDbErrorDetails(err.message);
-      } else if (err.code === '42P01' || err.message?.includes('does not exist')) {
-        customMsg = 'قاعدة البيانات غير مهيأة بعد. الرجاء تشغيل كود التهيئة في Supabase SQL Editor لإنشاء الجداول.';
-        setShowSetupModal(true);
-        setDbErrorDetails(err.message);
-      }
-
-      setAuthError(customMsg);
+      setAuthError(err.message || 'حدث خطأ أثناء الاتصال بقاعدة البيانات.');
     } finally {
       setAuthLoading(false);
     }
@@ -1184,10 +942,11 @@ export default function App() {
   const handleLogout = async () => {
     if (currentUser) {
       try {
-        await supabase
-          .from('fastsend_profiles')
-          .update({ status: 'offline', last_seen: new Date().toISOString(), is_typing: false })
-          .eq('username', currentUser);
+        await setDoc(doc(db, 'fastsend_profiles', currentUser), {
+          status: 'offline',
+          last_seen: new Date().toISOString(),
+          is_typing: false
+        }, { merge: true });
       } catch (e) {
         console.error('Failed to update status to offline on logout:', e);
       }
@@ -1210,8 +969,10 @@ export default function App() {
   ) => {
     if (!currentUser) return;
 
-    const tempId = crypto.randomUUID();
+    const tempId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const timestamp = new Date().toISOString();
+
+    const isRecipientOnline = activeContact?.status === 'online';
 
     const newMessagePayload = {
       id: tempId,
@@ -1222,6 +983,8 @@ export default function App() {
       file_name: fileData ? fileData.name : null,
       file_type: fileData ? fileData.type : null,
       voice_url: voiceBase64 || null,
+      is_read: false,
+      is_delivered: isRecipientOnline,
       created_at: timestamp
     };
 
@@ -1230,37 +993,17 @@ export default function App() {
     lastMessageTimeRef.current = timestamp;
 
     try {
-      const { error } = await supabase
-        .from('fastsend_messages')
-        .insert({
-          id: tempId,
-          sender_id: currentUser,
-          receiver_id: activeChatId,
-          text: text || null,
-          file_url: fileData ? fileData.base64 : null,
-          file_name: fileData ? fileData.name : null,
-          file_type: fileData ? fileData.type : null,
-          voice_url: voiceBase64 || null,
-          created_at: timestamp
-        });
-
-      if (error) throw error;
+      await setDoc(doc(db, 'fastsend_messages', tempId), newMessagePayload);
     } catch (err) {
-      console.error('Error inserting message into Supabase:', err);
-      // Remove optimistic message on hard failure & alert
+      console.error('Error inserting message into Firestore:', err);
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      alert('فشل إرسال الرسالة، يرجى التحقق من اتصالك بالإنترنت ومن إنشاء جداول قاعدة البيانات.');
+      alert('فشل إرسال الرسالة، يرجى التحقق من اتصالك بالإنترنت.');
     }
   };
 
   const handleDeleteMessage = async (messageId: string) => {
     try {
-      const { error } = await supabase
-        .from('fastsend_messages')
-        .delete()
-        .eq('id', messageId);
-
-      if (error) throw error;
+      await deleteDoc(doc(db, 'fastsend_messages', messageId));
       setMessages((prev) => prev.filter((m) => m.id !== messageId));
     } catch (err) {
       console.error('Error deleting message:', err);
@@ -1272,58 +1015,44 @@ export default function App() {
     const groupId = `group_${Date.now()}`;
     const membersStr = members.join(',');
     try {
-      const { error } = await supabase
-        .from('fastsend_groups')
-        .insert({
-          id: groupId,
-          name: groupName,
-          creator_id: currentUser,
-          members: membersStr
-        });
+      await setDoc(doc(db, 'fastsend_groups', groupId), {
+        id: groupId,
+        name: groupName,
+        creator_id: currentUser,
+        members: membersStr,
+        created_at: new Date().toISOString()
+      });
 
-      if (error) throw error;
       await fetchGroups();
       setActiveChatId(groupId);
     } catch (err) {
       console.error('Error creating group:', err);
-      alert('حدث خطأ أثناء إنشاء المجموعة. تأكد من تهيئة جداول قاعدة البيانات.');
+      alert('حدث خطأ أثناء إنشاء المجموعة.');
     }
   };
 
   const handleAddMembersToGroup = async (groupId: string, newMembers: string[]) => {
     if (!currentUser) return;
     try {
-      const { data: group, error: fetchError } = await supabase
-        .from('fastsend_groups')
-        .select('members, name')
-        .eq('id', groupId)
-        .single();
+      const groupDoc = await getDoc(doc(db, 'fastsend_groups', groupId));
+      if (groupDoc.exists()) {
+        const group = groupDoc.data();
+        const currentMembers = (group.members || '').split(',').map((m: string) => m.trim());
+        const updatedMembers = Array.from(new Set([...currentMembers, ...newMembers]));
+        const membersStr = updatedMembers.join(',');
 
-      if (fetchError) throw fetchError;
+        await setDoc(doc(db, 'fastsend_groups', groupId), { members: membersStr }, { merge: true });
 
-      const currentMembers = group.members.split(',').map((m: string) => m.trim());
-      const updatedMembers = Array.from(new Set([...currentMembers, ...newMembers]));
-      const membersStr = updatedMembers.join(',');
+        await fetchGroups();
 
-      const { error: updateError } = await supabase
-        .from('fastsend_groups')
-        .update({ members: membersStr })
-        .eq('id', groupId);
-
-      if (updateError) throw updateError;
-
-      await fetchGroups();
-
-      // Send automated system notification message in the chat
-      await supabase
-        .from('fastsend_messages')
-        .insert({
+        // Send automated system notification message in the chat
+        await addDoc(collection(db, 'fastsend_messages'), {
           sender_id: currentUser,
           receiver_id: groupId,
           text: `⚙️ قام ${currentUser} بإضافة أعضاء جدد إلى المجموعة: ${newMembers.join('، ')}`,
           created_at: new Date().toISOString()
         });
-
+      }
     } catch (err) {
       console.error('Error adding members to group:', err);
       alert('حدث خطأ أثناء إضافة الأعضاء.');
@@ -1339,22 +1068,24 @@ export default function App() {
 
   // Helper to determine online state based on last_seen threshold
   const isUserOnline = (user: Profile) => {
-    if (user.status === 'offline') return false;
+    if (!user || !user.last_seen || user.status === 'offline') return false;
     const lastSeenDate = new Date(user.last_seen);
+    if (isNaN(lastSeenDate.getTime())) return false;
     const diffInSeconds = (new Date().getTime() - lastSeenDate.getTime()) / 1000;
     return diffInSeconds < 25; // Mark offline if no heartbeat for 25 seconds
   };
 
   // Filter contacts based on search query, excluding yourself
   const filteredUsers = usersList.filter((user) => {
-    const matchesQuery = user.username.toLowerCase().includes(searchQuery.toLowerCase());
+    if (!user || !user.username) return false;
+    const matchesQuery = user.username.toLowerCase().includes((searchQuery || '').toLowerCase());
     const isNotMe = user.username !== currentUser;
     const isApprovedOrAdmin = currentUser?.toLowerCase() === 'hany' || user.username === 'hany' || user.is_approved !== false;
     return matchesQuery && isNotMe && isApprovedOrAdmin;
   });
 
   // COUNT ONLINE USERS
-  const onlineCount = usersList.filter((u) => u.username !== currentUser && isUserOnline(u) && (currentUser?.toLowerCase() === 'hany' || u.username === 'hany' || u.is_approved !== false)).length;
+  const onlineCount = usersList.filter((u) => u && u.username && u.username !== currentUser && isUserOnline(u) && (currentUser?.toLowerCase() === 'hany' || u.username === 'hany' || u.is_approved !== false)).length;
 
   return (
     <div className={`${currentUser ? 'h-screen h-[100dvh]' : 'min-h-screen'} font-sans flex flex-col justify-between overflow-hidden relative transition-all duration-300 ${
@@ -1368,11 +1099,36 @@ export default function App() {
         <div className="flex-1 flex items-center justify-center p-4 md:p-8 relative">
           
           {/* Subtle elegant background ambient lights */}
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 rounded-full bg-white/5 blur-3xl animate-pulse" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 rounded-full bg-pink-500/5 blur-3xl" />
+          <div className="absolute top-1/4 left-1/4 w-96 h-96 rounded-full bg-teal-500/10 blur-3xl animate-pulse" />
+          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 rounded-full bg-indigo-500/10 blur-3xl" />
 
-          <div className="w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl overflow-hidden shadow-2xl relative" dir="rtl">
-            <div className="bg-gradient-to-r from-white/25 via-white/5 to-transparent h-1.5 w-full" />
+          {/* Top Corner Theme Switcher Button */}
+          <div className="absolute top-4 right-4 z-20">
+            <button
+              type="button"
+              onClick={() => setShowThemeModal(true)}
+              className={`p-2.5 rounded-2xl border backdrop-blur-md shadow-lg flex items-center gap-2 text-xs font-bold transition cursor-pointer ${
+                themeMode === 'light'
+                  ? 'bg-white/90 border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-slate-900/80 border-white/20 text-white hover:bg-slate-800'
+              }`}
+              title="تخصيص المظهر"
+            >
+              <Palette className="w-4 h-4 text-teal-500 animate-pulse" />
+              <span className="hidden sm:inline">المظهر</span>
+            </button>
+          </div>
+
+          <div className={`w-full max-w-md backdrop-blur-xl border rounded-3xl overflow-hidden shadow-2xl relative transition-all duration-300 ${
+            themeMode === 'light'
+              ? 'bg-white/95 border-slate-300/80 shadow-slate-300/60 text-slate-800'
+              : 'bg-slate-900/90 border-white/20 shadow-black/60 text-white'
+          }`} dir="rtl">
+            <div className={`h-1.5 w-full ${
+              themeMode === 'light'
+                ? 'bg-gradient-to-r from-teal-500 via-emerald-400 to-indigo-500'
+                : 'bg-gradient-to-r from-white/25 via-white/5 to-transparent'
+            }`} />
             
             <div className="p-8 space-y-6">
               {/* App Identity Banner */}
@@ -1380,28 +1136,33 @@ export default function App() {
                 <div className="inline-flex items-center justify-center w-16 h-16">
                   <KnockKnockLogo className="w-full h-full animate-bounce" />
                 </div>
-                <h1 className="text-2xl font-black text-white tracking-tight flex items-center justify-center gap-2">
-                  تطبيق <span className="text-teal-300">knock knock</span>
+                <h1 className={`text-2xl font-black tracking-tight flex items-center justify-center gap-2 ${
+                  themeMode === 'light' ? 'text-slate-900' : 'text-white'
+                }`}>
+                  تطبيق <span className={themeMode === 'light' ? 'text-teal-600' : 'text-teal-300'}>knock knock</span>
                 </h1>
-                <p className="text-xs text-white/80">تواصل فوري ذكي وصوتي • مشاركة ملفات ومواقع حية فائقة السرعة</p>
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowSetupModal(true)}
-                    className="inline-flex items-center gap-1 text-[10px] text-white/50 hover:text-white/90 underline cursor-pointer transition"
-                  >
-                    <span>إعداد وتهيئة قاعدة البيانات يدوياً 🛠️</span>
-                  </button>
-                </div>
+                <p className={`text-xs ${
+                  themeMode === 'light' ? 'text-slate-600 font-medium' : 'text-white/80'
+                }`}>تواصل فوري ذكي وصوتي • مشاركة ملفات ومواقع حية فائقة السرعة</p>
               </div>
 
               {/* Toggle tabs */}
-              <div className="grid grid-cols-2 p-1 bg-white/5 rounded-xl border border-white/10">
+              <div className={`grid grid-cols-2 p-1 rounded-xl border ${
+                themeMode === 'light'
+                  ? 'bg-slate-100 border-slate-300'
+                  : 'bg-white/5 border-white/10'
+              }`}>
                 <button
                   type="button"
                   onClick={() => { setAuthMode('login'); setAuthError(null); }}
-                  className={`py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
-                    authMode === 'login' ? 'bg-white/20 text-white shadow' : 'text-white/60 hover:text-white'
+                  className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                    authMode === 'login'
+                      ? themeMode === 'light'
+                        ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
+                        : 'bg-white/20 text-white shadow'
+                      : themeMode === 'light'
+                        ? 'text-slate-600 hover:text-slate-900'
+                        : 'text-white/60 hover:text-white'
                   }`}
                 >
                   تسجيل الدخول
@@ -1409,8 +1170,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => { setAuthMode('register'); setAuthError(null); }}
-                  className={`py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
-                    authMode === 'register' ? 'bg-white/20 text-white shadow' : 'text-white/60 hover:text-white'
+                  className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                    authMode === 'register'
+                      ? themeMode === 'light'
+                        ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
+                        : 'bg-white/20 text-white shadow'
+                      : themeMode === 'light'
+                        ? 'text-slate-600 hover:text-slate-900'
+                        : 'text-white/60 hover:text-white'
                   }`}
                 >
                   إنشاء حساب جديد
@@ -1418,7 +1185,11 @@ export default function App() {
               </div>
 
               {authError && (
-                <div className="bg-red-950/40 border border-red-900/50 text-red-300 p-3 rounded-xl text-xs text-center leading-relaxed animate-fadeIn">
+                <div className={`p-3 rounded-xl text-xs text-center leading-relaxed animate-fadeIn border ${
+                  themeMode === 'light'
+                    ? 'bg-red-50 border-red-200 text-red-700 font-medium'
+                    : 'bg-red-950/40 border-red-900/50 text-red-300'
+                }`}>
                   {authError}
                 </div>
               )}
@@ -1426,7 +1197,9 @@ export default function App() {
               {/* Login/Signup Form */}
               <form onSubmit={handleAuthSubmit} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-white/70 block">اسم المستخدم</label>
+                  <label className={`text-xs font-semibold block ${
+                    themeMode === 'light' ? 'text-slate-700' : 'text-white/70'
+                  }`}>اسم المستخدم</label>
                   <div className="relative">
                     <input
                       type="text"
@@ -1434,15 +1207,23 @@ export default function App() {
                       value={usernameInput}
                       onChange={(e) => setUsernameInput(e.target.value)}
                       placeholder="أدخل اسم المستخدم بالإنجليزية (مثل: hany)"
-                      className="w-full bg-white/5 border border-white/10 text-white placeholder-white/45 rounded-xl py-2.5 pl-4 pr-10 focus:outline-none focus:border-white/35 focus:ring-1 focus:ring-white/20 text-xs font-mono text-left"
+                      className={`w-full border rounded-xl py-2.5 pl-4 pr-10 focus:outline-none text-xs font-mono text-left transition-colors ${
+                        themeMode === 'light'
+                          ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30'
+                          : 'bg-white/5 border-white/10 text-white placeholder-white/45 focus:border-white/35 focus:ring-1 focus:ring-white/20'
+                      }`}
                       dir="ltr"
                     />
-                    <User className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/50" />
+                    <User className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 ${
+                      themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                    }`} />
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-white/70 block">كلمة المرور</label>
+                  <label className={`text-xs font-semibold block ${
+                    themeMode === 'light' ? 'text-slate-700' : 'text-white/70'
+                  }`}>كلمة المرور</label>
                   <div className="relative">
                     <input
                       type="password"
@@ -1450,16 +1231,24 @@ export default function App() {
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full bg-white/5 border border-white/10 text-white placeholder-white/45 rounded-xl py-2.5 pl-4 pr-10 focus:outline-none focus:border-white/35 focus:ring-1 focus:ring-white/20 text-xs text-left font-mono"
+                      className={`w-full border rounded-xl py-2.5 pl-4 pr-10 focus:outline-none text-xs text-left font-mono transition-colors ${
+                        themeMode === 'light'
+                          ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30'
+                          : 'bg-white/5 border-white/10 text-white placeholder-white/45 focus:border-white/35 focus:ring-1 focus:ring-white/20'
+                      }`}
                       dir="ltr"
                     />
-                    <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/50" />
+                    <Lock className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 ${
+                      themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                    }`} />
                   </div>
                 </div>
 
                 {authMode === 'register' && (
                   <div className="space-y-1.5 animate-fadeIn">
-                    <label className="text-xs font-semibold text-white/70 block">البريد الإلكتروني (لاسترجاع كلمة المرور)</label>
+                    <label className={`text-xs font-semibold block ${
+                      themeMode === 'light' ? 'text-slate-700' : 'text-white/70'
+                    }`}>البريد الإلكتروني (لاسترجاع كلمة المرور)</label>
                     <div className="relative">
                       <input
                         type="email"
@@ -1467,10 +1256,16 @@ export default function App() {
                         value={emailInput}
                         onChange={(e) => setEmailInput(e.target.value)}
                         placeholder="hany@example.com"
-                        className="w-full bg-white/5 border border-white/10 text-white placeholder-white/45 rounded-xl py-2.5 pl-4 pr-10 focus:outline-none focus:border-white/35 focus:ring-1 focus:ring-white/20 text-xs text-left font-mono"
+                        className={`w-full border rounded-xl py-2.5 pl-4 pr-10 focus:outline-none text-xs text-left font-mono transition-colors ${
+                          themeMode === 'light'
+                            ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30'
+                            : 'bg-white/5 border-white/10 text-white placeholder-white/45 focus:border-white/35 focus:ring-1 focus:ring-white/20'
+                        }`}
                         dir="ltr"
                       />
-                      <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/50" />
+                      <Mail className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 ${
+                        themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                      }`} />
                     </div>
                   </div>
                 )}
@@ -1480,7 +1275,9 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setShowForgotPasswordModal(true)}
-                      className="text-[10px] text-teal-300 hover:text-teal-200 underline cursor-pointer transition"
+                      className={`text-[10px] underline cursor-pointer transition font-medium ${
+                        themeMode === 'light' ? 'text-teal-700 hover:text-teal-900' : 'text-teal-300 hover:text-teal-200'
+                      }`}
                     >
                       نسيت كلمة المرور؟ اضغط هنا للاسترجاع بواسطة اسم المستخدم 🔑
                     </button>
@@ -1490,7 +1287,11 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={authLoading}
-                  className="w-full py-2.5 rounded-xl text-xs font-bold bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/20 text-white flex items-center justify-center gap-1.5 transition shadow-lg disabled:opacity-50 mt-2 cursor-pointer"
+                  className={`w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-lg disabled:opacity-50 mt-2 cursor-pointer ${
+                    themeMode === 'light'
+                      ? 'bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white shadow-teal-600/20'
+                      : 'bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/20 text-white'
+                  }`}
                 >
                   {authMode === 'login' ? <LogIn className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                   <span>{authLoading ? 'جاري التحقق والاتصال...' : authMode === 'login' ? 'دخول آمن للتطبيق' : 'إنشاء الحساب والتشغيل'}</span>
@@ -1499,29 +1300,35 @@ export default function App() {
 
               <div className="relative flex items-center justify-center py-1">
                 <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-white/10"></div>
+                  <div className={`w-full border-t ${themeMode === 'light' ? 'border-slate-300' : 'border-white/10'}`}></div>
                 </div>
-                <span className="relative px-3 bg-[#110f27] text-[9px] text-white/45 font-bold uppercase">أو طريقة سريعة أخرى</span>
+                <span className={`relative px-3 text-[9px] font-bold uppercase ${
+                  themeMode === 'light' ? 'bg-white text-slate-500' : 'bg-[#110f27] text-white/45'
+                }`}>أو طريقة سريعة أخرى</span>
               </div>
 
               <button
                 type="button"
                 onClick={() => setShowGoogleLoginModal(true)}
-                className="w-full py-2.5 rounded-xl text-xs font-bold bg-white/5 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center gap-2 transition shadow-lg cursor-pointer hover:border-teal-400"
+                className={`w-full py-2.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 transition shadow-md cursor-pointer ${
+                  themeMode === 'light'
+                    ? 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800 hover:border-teal-600'
+                    : 'bg-white/5 hover:bg-white/15 backdrop-blur-md border-white/15 text-white hover:border-teal-400'
+                }`}
               >
-                <Chrome className="w-4.5 h-4.5 text-teal-300" />
+                <Chrome className={`w-4.5 h-4.5 ${themeMode === 'light' ? 'text-teal-600' : 'text-teal-300'}`} />
                 <span>التسجيل والدخول المباشر بـ Google Mail</span>
               </button>
 
-              <div className="border-t border-white/10 pt-4 flex justify-between items-center text-[10px] text-white/50">
+              <div className={`border-t pt-4 flex justify-between items-center text-[10px] ${
+                themeMode === 'light' ? 'border-slate-200 text-slate-500' : 'border-white/10 text-white/50'
+              }`}>
                 <span className="flex items-center gap-1">
-                  <Shield className="w-3.5 h-3.5 text-white/80" />
-                  <span>ربط آمن بـ Supabase Cloud</span>
+                  <Shield className={`w-3.5 h-3.5 ${themeMode === 'light' ? 'text-slate-600' : 'text-white/80'}`} />
+                  <span>ربط آمن بـ Firebase Cloud</span>
                 </span>
                 <span className="font-mono">Fast Send • 2026</span>
               </div>
-
-
 
             </div>
           </div>
@@ -1529,60 +1336,69 @@ export default function App() {
       ) : currentUserApproved === false ? (
         <div className="flex-1 flex items-center justify-center p-4 md:p-8 relative" dir="rtl">
           {/* Subtle elegant background ambient lights */}
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 rounded-full bg-white/5 blur-3xl animate-pulse" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 rounded-full bg-teal-500/5 blur-3xl" />
+          <div className="absolute top-1/4 left-1/4 w-96 h-96 rounded-full bg-amber-500/10 blur-3xl animate-pulse" />
+          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 rounded-full bg-teal-500/10 blur-3xl" />
 
-          <div className="w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl overflow-hidden shadow-2xl relative">
-            <div className="bg-gradient-to-r from-amber-500/40 via-yellow-400/40 to-transparent h-1.5 w-full" />
+          <div className={`w-full max-w-md border rounded-3xl overflow-hidden shadow-2xl relative transition-all duration-300 ${
+            themeMode === 'light'
+              ? 'bg-white/95 border-slate-300 shadow-slate-300/60 text-slate-800'
+              : 'bg-slate-900/90 border-white/20 shadow-black/60 text-white'
+          }`}>
+            <div className="bg-gradient-to-r from-amber-500/60 via-yellow-500/60 to-amber-600/60 h-1.5 w-full" />
             
             <div className="p-8 space-y-6 text-center">
-              <div className="w-16 h-16 bg-amber-500/20 border border-amber-500/40 rounded-2xl flex items-center justify-center mx-auto animate-bounce">
-                <ShieldAlert className="w-8 h-8 text-amber-300" />
+              <div className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto animate-bounce border ${
+                themeMode === 'light'
+                  ? 'bg-amber-100 border-amber-300'
+                  : 'bg-amber-500/20 border-amber-500/40'
+              }`}>
+                <ShieldAlert className={`w-8 h-8 ${themeMode === 'light' ? 'text-amber-700' : 'text-amber-300'}`} />
               </div>
               
               <div className="space-y-2">
-                <h2 className="text-xl font-bold text-white tracking-tight">الحساب بانتظار تفعيل المسؤول هاني</h2>
-                <p className="text-xs text-white/70">أهلاً بك <span className="text-teal-300 font-bold font-mono">@{currentUser}</span> في تطبيق knock knock</p>
+                <h2 className={`text-xl font-bold tracking-tight ${themeMode === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                  الحساب بانتظار تفعيل المسؤول هاني
+                </h2>
+                <p className={`text-xs ${themeMode === 'light' ? 'text-slate-600' : 'text-white/70'}`}>
+                  أهلاً بك <span className={`font-bold font-mono ${themeMode === 'light' ? 'text-teal-700' : 'text-teal-300'}`}>@{currentUser}</span> في تطبيق knock knock
+                </p>
               </div>
 
-              <p className="text-xs text-white/80 leading-relaxed bg-white/5 p-4 rounded-2xl border border-white/10">
-                لقد تم إنشاء حسابك بنجاح. ولكن كإجراء تنظيمي وأمني للتحكم في التطبيق، يجب أن يقوم المسؤول الرئيسي <span className="font-bold text-yellow-300">هاني (Hany)</span> بتفعيل حسابك والموافقة عليه قبل المراسلة.
+              <p className={`text-xs leading-relaxed p-4 rounded-2xl border ${
+                themeMode === 'light'
+                  ? 'bg-slate-50 border-slate-200 text-slate-700'
+                  : 'bg-white/5 border-white/10 text-white/80'
+              }`}>
+                لقد تم إنشاء حسابك بنجاح، وهو الآن بانتظار مراجعة وتفعيل المهندس هاني بيومي لحمايتك وضمان الخصوصية.
               </p>
-
-              <div className="text-[10px] text-teal-300/80 space-y-1 bg-teal-950/20 p-3 rounded-xl border border-teal-900/30">
-                <p>🔄 يتم تحديث هذه الصفحة تلقائياً فور قيام هاني بالموافقة على حسابك!</p>
-              </div>
 
               <button
                 onClick={handleLogout}
-                className="w-full py-2.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/10 text-white flex items-center justify-center gap-1.5 transition shadow-lg cursor-pointer"
+                className={`w-full py-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  themeMode === 'light'
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                    : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                }`}
               >
-                <LogOut className="w-4 h-4" />
-                <span>تسجيل الخروج والعودة</span>
+                تسجيل الخروج والعودة لاحقاً
               </button>
             </div>
           </div>
         </div>
       ) : (
-        
-        // 2. MAIN COMMUNICATION INTERFACE
-        <div className="flex-1 flex overflow-hidden h-screen bg-transparent relative">
-          
-          {/* Main workspace division: Sidebar (Left on desktop) and Chat Room (Right on desktop) */}
-          <div className="flex w-full h-full">
-            
-            {/* Sidebar List panel */}
+        <div className="flex-1 flex overflow-hidden max-w-7xl mx-auto w-full my-0 md:my-4 rounded-none md:rounded-3xl border border-white/10 backdrop-blur-md shadow-2xl bg-black/20">
+          {/* Sidebar List panel */}
             <div className={`w-full md:w-80 lg:w-96 border-l flex flex-col h-full shrink-0 transition-all duration-300 ${
               activeChatId ? 'hidden md:flex' : 'flex'
             } ${
               themeMode === 'light'
-                ? 'bg-white/95 border-slate-200 text-slate-800 shadow-lg'
+                ? 'bg-white/95 border-slate-200 text-slate-900 shadow-lg'
                 : 'bg-slate-950/40 border-white/10 text-white backdrop-blur-md'
             }`}>
               
               {/* Sidebar Header */}
               <div className={`p-4 border-b flex flex-col gap-3 transition-colors duration-300 ${
-                themeMode === 'light' ? 'border-slate-300' : 'border-white/10'
+                themeMode === 'light' ? 'border-slate-200' : 'border-white/10'
               }`} dir="rtl">
                 <div className="flex justify-between items-center">
                   <div className="flex items-center gap-2">
@@ -1590,7 +1406,7 @@ export default function App() {
                       <KnockKnockLogo className="w-full h-full" />
                     </div>
                     <h2 className={`text-base font-black font-sans flex items-center gap-1.5 tracking-tight transition-colors ${
-                      themeMode === 'light' ? 'text-slate-800' : 'text-white'
+                      themeMode === 'light' ? 'text-slate-900' : 'text-white'
                     }`}>
                       <span>knock knock</span>
                     </h2>
@@ -1603,12 +1419,12 @@ export default function App() {
                         onClick={() => setShowAdminVerifyModal(true)}
                         className={`p-2 rounded-xl transition cursor-pointer relative ${
                           themeMode === 'light'
-                            ? 'text-slate-500 hover:text-teal-600 hover:bg-slate-100'
+                            ? 'text-slate-700 hover:text-teal-700 hover:bg-slate-100'
                             : 'text-white/60 hover:text-teal-300 hover:bg-white/10'
                         }`}
                         title="إدارة الأعضاء والطلبات (لوحة هاني)"
                       >
-                        <Shield className="w-4.5 h-4.5 text-teal-400" />
+                        <Shield className="w-4.5 h-4.5 text-teal-500" />
                         {usersList.filter((u) => u.username !== 'hany' && u.is_approved === false).length > 0 && (
                           <span className="absolute top-1 right-1 flex h-2 w-2">
                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
@@ -1621,7 +1437,7 @@ export default function App() {
                       onClick={() => setShowThemeModal(true)}
                       className={`p-2 rounded-xl transition cursor-pointer ${
                         themeMode === 'light'
-                          ? 'text-slate-500 hover:text-teal-600 hover:bg-slate-100'
+                          ? 'text-slate-700 hover:text-teal-700 hover:bg-slate-100'
                           : 'text-white/60 hover:text-teal-300 hover:bg-white/10'
                       }`}
                       title="تخصيص مظهر التطبيق والوانه"
@@ -1632,7 +1448,7 @@ export default function App() {
                       onClick={() => setShowProfileModal(true)}
                       className={`p-2 rounded-xl transition cursor-pointer ${
                         themeMode === 'light'
-                          ? 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                          ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-100'
                           : 'text-white/60 hover:text-white hover:bg-white/10'
                       }`}
                       title="تعديل الحساب والصورة"
@@ -1643,7 +1459,7 @@ export default function App() {
                       onClick={handleLogout}
                       className={`p-2 rounded-xl transition cursor-pointer ${
                         themeMode === 'light'
-                          ? 'text-slate-500 hover:text-red-600 hover:bg-slate-100'
+                          ? 'text-slate-700 hover:text-red-700 hover:bg-slate-100'
                           : 'text-white/60 hover:text-red-300 hover:bg-white/10'
                       }`}
                       title="تسجيل الخروج"
@@ -1654,24 +1470,36 @@ export default function App() {
                 </div>
 
                 {/* Personal Card Profile */}
-                <div className="bg-white/5 p-3 rounded-2xl border border-white/10 flex items-center gap-3 justify-between">
+                <div className={`p-3 rounded-2xl border flex items-center gap-3 justify-between ${
+                  themeMode === 'light'
+                    ? 'bg-slate-100/80 border-slate-200 text-slate-900'
+                    : 'bg-white/5 border-white/10 text-white'
+                }`}>
                   <div className="flex items-center gap-2.5">
                     <img
                       src={currentUserAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80'}
                       alt="My Profile"
-                      className="w-10 h-10 rounded-xl object-cover border border-white/15 shadow-sm"
+                      className={`w-10 h-10 rounded-xl object-cover border shadow-sm ${
+                        themeMode === 'light' ? 'border-slate-300' : 'border-white/15'
+                      }`}
                       referrerPolicy="no-referrer"
                     />
                     <div className="text-right leading-tight font-sans">
-                      <h4 className="text-xs font-bold text-white flex items-center gap-1.5 justify-end">
+                      <h4 className={`text-xs font-bold flex items-center gap-1.5 justify-end ${
+                        themeMode === 'light' ? 'text-slate-900' : 'text-white'
+                      }`}>
                         {(usersList.find((u) => u.username === currentUser)?.custom_status || (currentUser ? localStorage.getItem(`fastsend_custom_status_${currentUser}`) : null)) && (
-                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-teal-300 font-normal max-w-[100px] truncate" title={usersList.find((u) => u.username === currentUser)?.custom_status || (currentUser ? localStorage.getItem(`fastsend_custom_status_${currentUser}`) : '') || ''}>
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-normal max-w-[100px] truncate ${
+                            themeMode === 'light' ? 'bg-teal-100 text-teal-800 border border-teal-200' : 'bg-white/10 text-teal-300'
+                          }`} title={usersList.find((u) => u.username === currentUser)?.custom_status || (currentUser ? localStorage.getItem(`fastsend_custom_status_${currentUser}`) : '') || ''}>
                             {usersList.find((u) => u.username === currentUser)?.custom_status || (currentUser ? localStorage.getItem(`fastsend_custom_status_${currentUser}`) : null)}
                           </span>
                         )}
                         <span>{currentUser}</span>
                       </h4>
-                      <span className="text-[10px] text-white/70 font-medium">حسابك نشط الآن</span>
+                      <span className={`text-[10px] font-semibold ${
+                        themeMode === 'light' ? 'text-slate-700' : 'text-white/70'
+                      }`}>حسابك نشط الآن</span>
                     </div>
                   </div>
                   <span className="w-2.5 h-2.5 rounded-full bg-green-400 animate-pulse shadow-glow shadow-green-400/50" />
@@ -1684,9 +1512,15 @@ export default function App() {
                     placeholder="ابحث عن أصدقاء..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-white/5 border border-white/10 text-white placeholder-white/40 rounded-xl py-2 px-3 pl-8 text-xs focus:outline-none focus:border-white/25 text-right font-sans"
+                    className={`w-full rounded-xl py-2 px-3 pl-8 text-xs focus:outline-none text-right font-sans transition-colors ${
+                      themeMode === 'light'
+                        ? 'bg-slate-100 border border-slate-200 text-slate-900 placeholder-slate-500 focus:border-teal-500'
+                        : 'bg-white/5 border border-white/10 text-white placeholder-white/40 focus:border-white/25'
+                    }`}
                   />
-                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40" />
+                  <Search className={`absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 ${
+                    themeMode === 'light' ? 'text-slate-600' : 'text-white/40'
+                  }`} />
                 </div>
               </div>
 
@@ -1695,13 +1529,13 @@ export default function App() {
                 
                 {/* 1. JOINT/GROUP CHATS LIST */}
                 <div className="space-y-1.5 pt-2">
-                  <span className={`text-[10px] font-bold px-2 tracking-wider block uppercase ${
-                    themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                  <span className={`text-[10px] font-extrabold px-2 tracking-wider block uppercase ${
+                    themeMode === 'light' ? 'text-slate-800' : 'text-white/50'
                   }`}>المحادثات المشتركة ({groupsList.length})</span>
                   <div className="space-y-1">
                     {groupsList.length === 0 ? (
                       <div className={`text-center py-4 rounded-2xl border text-[10px] px-4 leading-relaxed ${
-                        themeMode === 'light' ? 'bg-slate-50 border-slate-200 text-slate-500' : 'bg-white/5 border-white/5 text-white/40'
+                        themeMode === 'light' ? 'bg-slate-50 border-slate-200 text-slate-700 font-medium' : 'bg-white/5 border-white/5 text-white/40'
                       }`}>
                         لا توجد محادثات مشتركة حالياً. اضغط على أي صديق بالأسفل للدردشة معه ثم استخدم ميزة "إضافة أشخاص للمحادثة" لإضافة طرف ثالث أو رابع فوراً!
                       </div>
@@ -1714,18 +1548,18 @@ export default function App() {
                             onClick={() => setActiveChatId(grp.id)}
                             className={`w-full p-3 rounded-2xl text-right transition flex items-center gap-3 border cursor-pointer ${
                               isActive
-                                ? themeMode === 'light' ? 'bg-slate-100 border-slate-300 text-slate-800 shadow-sm' : 'bg-white/15 border-white/20 text-white shadow'
-                                : themeMode === 'light' ? 'bg-transparent border-transparent hover:bg-slate-50 text-slate-600' : 'bg-transparent border-transparent hover:bg-white/5 text-white/85'
+                                ? themeMode === 'light' ? 'bg-slate-100 border-slate-200 text-slate-900 shadow-sm font-bold' : 'bg-white/15 border-white/20 text-white shadow'
+                                : themeMode === 'light' ? 'bg-transparent border-transparent hover:bg-slate-100/70 text-slate-800' : 'bg-transparent border-transparent hover:bg-white/5 text-white/85'
                             }`}
                           >
                             <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 shadow-md ${
-                              themeMode === 'light' ? 'bg-teal-500/10 border border-teal-500/35 text-teal-600' : 'bg-teal-500/10 border border-teal-500/25 text-teal-300'
+                              themeMode === 'light' ? 'bg-teal-500/10 border border-teal-500/35 text-teal-700' : 'bg-teal-500/10 border border-teal-500/25 text-teal-300'
                             }`}>
                               <Users className="w-5 h-5" />
                             </div>
                             <div className="grow overflow-hidden leading-tight text-right min-w-0">
-                              <h4 className={`text-xs font-bold truncate ${themeMode === 'light' ? 'text-slate-800' : 'text-white'}`}>{grp.name}</h4>
-                              <p className={`text-[9px] truncate mt-1 ${themeMode === 'light' ? 'text-slate-500' : 'text-white/50'}`}>الأعضاء: {grp.members}</p>
+                              <h4 className={`text-xs font-bold truncate ${themeMode === 'light' ? 'text-slate-900' : 'text-white'}`}>{grp.name}</h4>
+                              <p className={`text-[9px] truncate mt-1 ${themeMode === 'light' ? 'text-slate-700 font-medium' : 'text-white/50'}`}>الأعضاء: {grp.members}</p>
                             </div>
                             {unreadChats[grp.id] > 0 && (
                               <div className="flex-shrink-0">
@@ -1744,12 +1578,12 @@ export default function App() {
                 {/* 2. CONTACTS/SUBSCRIBERS LIST with 3D Effects */}
                 <div className="space-y-1.5 pt-2">
                   <div className="flex justify-between items-center px-2">
-                    <span className={`text-[10px] font-bold tracking-wider uppercase ${
-                      themeMode === 'light' ? 'text-slate-500' : 'text-white/50'
+                    <span className={`text-[10px] font-extrabold tracking-wider uppercase ${
+                      themeMode === 'light' ? 'text-slate-800' : 'text-white/50'
                     }`}>الأعضاء والمتصلون ({filteredUsers.length})</span>
                     {onlineCount > 0 && (
                       <span className={`text-[9px] px-2 py-0.5 rounded-full border ${
-                        themeMode === 'light' ? 'bg-green-100 text-green-700 border-green-300' : 'bg-white/10 text-green-400 border-white/10'
+                        themeMode === 'light' ? 'bg-green-100 text-green-800 border-green-300 font-bold' : 'bg-white/10 text-green-400 border-white/10'
                       }`}>
                         {onlineCount} متصل
                       </span>
@@ -1759,7 +1593,7 @@ export default function App() {
                   <div className="space-y-1 perspective-container">
                     {filteredUsers.length === 0 ? (
                       <div className={`text-center p-6 text-xs leading-normal ${
-                        themeMode === 'light' ? 'text-slate-500' : 'text-white/40'
+                        themeMode === 'light' ? 'text-slate-700 font-medium' : 'text-white/40'
                       }`}>
                         لا يوجد أعضاء آخرون مسجلون يطابقون بحثك.
                       </div>
@@ -1774,8 +1608,8 @@ export default function App() {
                              onClick={() => setActiveChatId(user.username)}
                              className={`w-full p-3 rounded-2xl text-right transition flex items-center gap-3 border cursor-pointer subscriber-card-3d ${
                                isActive
-                                 ? themeMode === 'light' ? 'bg-slate-100 border-slate-300 text-slate-800 shadow-md' : 'bg-white/15 border-white/20 text-white shadow-lg'
-                                 : themeMode === 'light' ? 'bg-transparent border-transparent hover:bg-slate-50 text-slate-600' : 'bg-transparent border-transparent hover:bg-white/5 text-white/85'
+                                 ? themeMode === 'light' ? 'bg-slate-100 border-slate-200 text-slate-900 shadow-md' : 'bg-white/15 border-white/20 text-white shadow-lg'
+                                 : themeMode === 'light' ? 'bg-transparent border-transparent hover:bg-slate-100/70 text-slate-800' : 'bg-transparent border-transparent hover:bg-white/5 text-white/85'
                              } ${hasUnread ? `subscriber-glow-${themeColor}` : ''}`}
                            >
                             {/* Avatar with 3D Effect */}
@@ -1791,7 +1625,7 @@ export default function App() {
                                 />
                               ) : (
                                 <div className={`w-11 h-11 rounded-xl flex items-center justify-center border avatar-3d ${
-                                  themeMode === 'light' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-white/5 text-white/80 border-white/10'
+                                  themeMode === 'light' ? 'bg-slate-100 text-slate-800 border-slate-200' : 'bg-white/5 text-white/80 border-white/10'
                                 }`}>
                                   <User className="w-5.5 h-5.5" />
                                 </div>
@@ -1808,22 +1642,34 @@ export default function App() {
                             {/* Info */}
                             <div className="grow overflow-hidden leading-tight text-right font-sans">
                               <h4 className={`text-xs font-bold flex items-center gap-1.5 ${
-                                themeMode === 'light' ? 'text-slate-800 text-3d-light' : 'text-white text-3d-dark'
+                                themeMode === 'light' ? 'text-slate-900 text-3d-light' : 'text-white text-3d-dark'
                               }`}>
+                                {/* Dynamic Status Indicator Green Dot next to Username */}
+                                <span
+                                  className={`w-2.5 h-2.5 rounded-full shrink-0 transition-all duration-300 ${
+                                    isOnline
+                                      ? 'bg-emerald-500 ring-2 ring-emerald-400/40 animate-pulse shadow-sm shadow-emerald-500/50'
+                                      : 'bg-slate-400/50'
+                                  }`}
+                                  title={isOnline ? 'متصل الآن' : 'غير متصل'}
+                                />
                                 <span className={isOnline ? 'glowing-ring-3d px-1.5 py-0.5 rounded-lg' : ''}>{user.username}</span>
                                 {(user.custom_status || localStorage.getItem(`fastsend_custom_status_${user.username}`)) && (
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-normal max-w-[120px] truncate shadow-sm border border-white/5 ${
-                                    themeMode === 'light' ? 'bg-teal-50 text-teal-600 border-teal-200' : 'bg-white/10 text-teal-300'
+                                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-normal max-w-[120px] truncate shadow-sm border ${
+                                    themeMode === 'light' ? 'bg-teal-100 text-teal-800 border-teal-200' : 'bg-white/10 text-teal-300 border-white/5'
                                   }`} title={user.custom_status || localStorage.getItem(`fastsend_custom_status_${user.username}`) || ''}>
                                     {user.custom_status || localStorage.getItem(`fastsend_custom_status_${user.username}`)}
                                   </span>
                                 )}
                               </h4>
-                              <p className={`text-[10px] truncate mt-0.5 ${
-                                themeMode === 'light' ? 'text-slate-500' : 'text-white/60'
+                              <p className={`text-[10px] truncate mt-0.5 flex items-center gap-1 ${
+                                themeMode === 'light' ? 'text-slate-700 font-medium' : 'text-white/60'
                               }`}>
                                 {isOnline ? (
-                                  <span className="text-green-500 font-medium">متصل الآن</span>
+                                  <span className="text-emerald-500 font-bold flex items-center gap-1">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
+                                    <span>متصل الآن</span>
+                                  </span>
                                 ) : (
                                   <span>آخر ظهور: {new Date(user.last_seen).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
                                 )}
@@ -1907,14 +1753,13 @@ export default function App() {
               )}
             </div>
 
-          </div>
-
           {/* 3. FLOATING MODALS */}
           {showProfileModal && (
             <UserProfileModal
               currentUsername={currentUser || ''}
               currentAvatarUrl={currentUserAvatar}
               currentCustomStatus={usersList.find((u) => u.username === currentUser)?.custom_status || (currentUser ? localStorage.getItem(`fastsend_custom_status_${currentUser}`) : null)}
+              themeMode={themeMode}
               onClose={() => setShowProfileModal(false)}
               onUpdate={handleProfileUpdated}
             />
@@ -1983,49 +1828,41 @@ export default function App() {
             />
           )}
 
-          {/* Admin Security verification Modal */}
-          {showAdminVerifyModal && (
-            <AdminVerificationModal
-              onClose={() => setShowAdminVerifyModal(false)}
-              onVerifySuccess={() => {
-                setShowAdminVerifyModal(false);
-                setShowAdminPanelModal(true);
-              }}
-              themeMode={themeMode}
-            />
-          )}
-
-          {/* Forgot Password Modal */}
-          {showForgotPasswordModal && (
-            <ForgotPasswordModal
-              onClose={() => setShowForgotPasswordModal(false)}
-              themeMode={themeMode}
-            />
-          )}
-
-          {/* Google Sign-In Simulation Modal */}
-          {showGoogleLoginModal && (
-            <GoogleLoginModal
-              onClose={() => setShowGoogleLoginModal(false)}
-              themeMode={themeMode}
-              onSuccess={(username, avatarUrl, isApproved) => {
-                setCurrentUser(username);
-                setCurrentUserAvatar(avatarUrl);
-                setCurrentUserApproved(isApproved);
-                setShowGoogleLoginModal(false);
-                fetchProfiles();
-              }}
-            />
-          )}
-
         </div>
       )}
 
-      {/* 5. DATABASE ERROR SETUP MODAL (Only triggers if Postgres Tables are missing) */}
-      {showSetupModal && (
-        <SupabaseSetupModal 
-          onClose={() => setShowSetupModal(false)} 
-          errorDetails={dbErrorDetails}
+      {/* Admin Security verification Modal */}
+      {showAdminVerifyModal && (
+        <AdminVerificationModal
+          onClose={() => setShowAdminVerifyModal(false)}
+          onVerifySuccess={() => {
+            setShowAdminVerifyModal(false);
+            setShowAdminPanelModal(true);
+          }}
+          themeMode={themeMode}
+        />
+      )}
+
+      {/* Forgot Password Modal */}
+      {showForgotPasswordModal && (
+        <ForgotPasswordModal
+          onClose={() => setShowForgotPasswordModal(false)}
+          themeMode={themeMode}
+        />
+      )}
+
+      {/* Google Sign-In Simulation Modal */}
+      {showGoogleLoginModal && (
+        <GoogleLoginModal
+          onClose={() => setShowGoogleLoginModal(false)}
+          themeMode={themeMode}
+          onSuccess={(username, avatarUrl, isApproved) => {
+            setCurrentUser(username);
+            setCurrentUserAvatar(avatarUrl);
+            setCurrentUserApproved(isApproved);
+            setShowGoogleLoginModal(false);
+            fetchProfiles();
+          }}
         />
       )}
 

@@ -1,0 +1,33 @@
+{
+  "entities": {
+    "profiles": {
+      "title": "User Profiles",
+      "description": "User profiles for knock knock application",
+      "properties": {
+        "username": { "type": "string" },
+        "avatar_url": { "type": "string" },
+        "is_approved": { "type": "boolean" },
+        "is_online": { "type": "string" },
+        "custom_status": { "type": "string" }
+      }
+    },
+    "messages": {
+      "title": "Messages",
+      "description": "Chat messages and real-time signaling",
+      "properties": {
+        "sender_id": { "type": "string" },
+        "receiver_id": { "type": "string" },
+        "text": { "type": "string" },
+        "created_at": { "type": "string" }
+      }
+    },
+    "groups": {
+      "title": "Groups",
+      "description": "Chat groups",
+      "properties": {
+        "name": { "type": "string" },
+        "creator_id": { "type": "string" }
+      }
+    }
+  }
+}
