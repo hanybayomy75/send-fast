@@ -381,6 +381,7 @@ export default function App() {
 
           sysNotification.onclick = () => {
             window.focus();
+            sysNotification.close();
           };
         } catch (e) {
           console.error('Failed to trigger native Notification for call:', e);
@@ -638,6 +639,41 @@ export default function App() {
     }
   };
 
+  const handleSelectChat = (chatId: string) => {
+    setActiveChatId(chatId);
+    if (chatId) {
+      setUnreadChats((prev) => {
+        if (prev[chatId]) {
+          const next = { ...prev };
+          delete next[chatId];
+          return next;
+        }
+        return prev;
+      });
+      setNotification((prevNotif) => {
+        if (prevNotif && (prevNotif.chatId === chatId || !prevNotif.chatId)) {
+          return null;
+        }
+        return prevNotif;
+      });
+      if (currentUser && chatId === activeChatId) {
+        markMessagesAsDelivered(chatId);
+        markMessagesAsRead(chatId);
+      }
+    }
+  };
+
+  // Update browser document title with unread notifications count
+  useEffect(() => {
+    const counts = Object.values(unreadChats) as number[];
+    const totalUnread = counts.reduce((acc, count) => acc + count, 0);
+    if (totalUnread > 0) {
+      document.title = `(${totalUnread}) Fast Send • إشعارات جديدة`;
+    } else {
+      document.title = 'Fast Send • التراسل السريع';
+    }
+  }, [unreadChats]);
+
   // Trigger loading when active conversation changes (Independent of users/groups lists updates)
   useEffect(() => {
     if (currentUser) {
@@ -650,9 +686,19 @@ export default function App() {
       if (activeChatId) {
         setUnreadChats((prev) => {
           if (prev[activeChatId]) {
-            return { ...prev, [activeChatId]: 0 };
+            const next = { ...prev };
+            delete next[activeChatId];
+            return next;
           }
           return prev;
+        });
+
+        // Automatically dismiss in-app notification banner when opening its conversation
+        setNotification((prevNotif) => {
+          if (prevNotif && prevNotif.chatId === activeChatId) {
+            return null;
+          }
+          return prevNotif;
         });
       }
     }
@@ -717,6 +763,7 @@ export default function App() {
 
               sysNotification.onclick = () => {
                 window.focus();
+                sysNotification.close();
               };
             } catch (e) {
               console.error('Failed to trigger native Notification for call:', e);
@@ -873,10 +920,20 @@ export default function App() {
           ? '📁 ملف أو صورة جديدة' 
           : notification.messageText;
 
-        new Notification(`Fast Send • ${notification.senderName}`, {
+        const sysNotif = new Notification(`Fast Send • ${notification.senderName}`, {
           body: bodyText,
           icon: notification.senderAvatar || '/public/favicon.ico',
         });
+
+        sysNotif.onclick = () => {
+          window.focus();
+          if (notification.chatId) {
+            handleSelectChat(notification.chatId);
+          } else {
+            setNotification(null);
+          }
+          sysNotif.close();
+        };
       } catch (e) {
         console.error('Failed to trigger native Notification API:', e);
       }
@@ -1593,7 +1650,7 @@ export default function App() {
                         return (
                           <button
                             key={grp.id}
-                            onClick={() => setActiveChatId(grp.id)}
+                            onClick={() => handleSelectChat(grp.id)}
                             className={`w-full p-3 rounded-2xl text-right transition flex items-center gap-3 border cursor-pointer ${
                               isActive
                                 ? themeMode === 'light' ? 'bg-slate-100 border-slate-200 text-slate-900 shadow-sm font-bold' : 'bg-white/15 border-white/20 text-white shadow'
@@ -1653,7 +1710,7 @@ export default function App() {
                          return (
                            <button
                              key={user.username}
-                             onClick={() => setActiveChatId(user.username)}
+                             onClick={() => handleSelectChat(user.username)}
                              className={`w-full p-3 rounded-2xl text-right transition flex items-center gap-3 border cursor-pointer subscriber-card-3d ${
                                isActive
                                  ? themeMode === 'light' ? 'bg-slate-100 border-slate-200 text-slate-900 shadow-md' : 'bg-white/15 border-white/20 text-white shadow-lg'
@@ -1870,8 +1927,11 @@ export default function App() {
               isFile={notification.isFile}
               onClose={() => setNotification(null)}
               onClick={() => {
-                setActiveChatId(notification.chatId);
-                setNotification(null);
+                if (notification.chatId) {
+                  handleSelectChat(notification.chatId);
+                } else {
+                  setNotification(null);
+                }
               }}
             />
           )}
